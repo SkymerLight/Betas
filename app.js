@@ -215,6 +215,13 @@ async function saveToGitHub({ force = false, auto = false } = {}) {
         return;
       }
     }
+    if (current && force) {
+      try {
+        const lost = await openBlob(current.blob, password);
+        state.log = mergeLogs(lost.data.log, state.log);
+        addLog(`Sobrescreveu a versão de ${lost.data.updatedBy || 'outra pessoa'}`, diffMembers(lost.data.members, state.members));
+      } catch {}
+    }
     const blob = await encryptData(state);
     const body = {
       message: `Atualiza membros (${new Date().toLocaleString('pt-BR')})`,
@@ -264,7 +271,9 @@ function openConflict(remote, blob) {
   ]);
 }
 
-async function commit() {
+async function commit(text = '') {
+  addLog(text, diffMembers(JSON.parse(committed), state.members));
+  committed = JSON.stringify(state.members);
   state.updatedAt = new Date().toISOString();
   const me = slots.find((x) => x.id === mySlotId);
   if (me) state.updatedBy = me.label;
@@ -276,6 +285,7 @@ async function commit() {
 
 function applyOpened(o) {
   state = o.data;
+  committed = JSON.stringify(state.members);
   if (o.dek) {
     dekRaw = o.dek;
     slots = o.slots.map((x, i) => (x.role ? x : { ...x, role: i === 0 ? 'admin' : 'member' }));
@@ -318,6 +328,8 @@ async function unlock(pw, remember) {
   $('#lock').hidden = true;
   $('#app').hidden = false;
   render();
+  renderBackup();
+  loadBackups();
   if (lsGet(LS.dirty)) scheduleAutoSave();
 }
 
@@ -473,6 +485,7 @@ function render() {
   $('#list').innerHTML = shown.map(cardHtml).join('');
   $('#empty').hidden = shown.length > 0;
   const mentions = shown.filter((m) => m.discord).length;
+  $('#historyBtn').hidden = !isAdmin();
   $('#mentions').hidden = !mentions;
   $('#mentions b').textContent = mentions;
   renderSync();
@@ -618,11 +631,11 @@ async function copyMentions() {
 async function change(text, fn, extra = []) {
   const before = JSON.stringify(state.members);
   await fn();
-  await commit();
+  await commit(text);
   toast(text, [...extra, {
     label: 'Desfazer', onClick: async () => {
       state.members = JSON.parse(before);
-      await commit();
+      await commit(`Desfez: ${text}`);
       toast('Alteração desfeita');
     },
   }]);
@@ -631,21 +644,21 @@ async function change(text, fn, extra = []) {
 const who = (m) => m.name || m.email || m.discord;
 
 function markDelivered(m) {
-  return change(`VIP de ${who(m)} entregue agora`, () => setDeliveries(m, [...deliveries(m), new Date().toISOString()]),
+  return change(`VIP de ${who(m)} marcado como entregue`, () => setDeliveries(m, [...deliveries(m), new Date().toISOString()]),
     [{ label: 'Mudar data', onClick: () => openDeliveryDate(m) }]);
 }
 
 function undoDelivery(m) {
   const h = deliveries(m);
   const gone = h.pop();
-  return change(`Entrega de ${fmtDate(gone)} apagada`, () => setDeliveries(m, h));
+  return change(`${who(m)}: entrega de ${fmtDate(gone)} apagada`, () => setDeliveries(m, h));
 }
 
 function setAbsent(m, on) {
   const list = [...(m.absences || [])].sort();
   if (on) list.push(new Date().toISOString());
   else list.pop();
-  return change(on ? `${who(m)}: não trabalhou neste ciclo` : 'Falta apagada', () => { m.absences = list; });
+  return change(on ? `${who(m)}: não trabalhou neste ciclo` : `${who(m)}: falta apagada`, () => { m.absences = list; });
 }
 
 function onRemove(m) {
@@ -685,7 +698,7 @@ function openDeliveryDate(m) {
         const h = deliveries(m);
         if (editing) h.pop();
         if (h.some((x) => fmtDate(x) === fmtDate(iso))) { toast('Já existe uma entrega nessa data e hora'); return false; }
-        await change(`Entrega registrada em ${fmtDate(iso)}`, () => setDeliveries(m, [...h, iso]));
+        await change(`${who(m)}: entrega registrada em ${fmtDate(iso)}`, () => setDeliveries(m, [...h, iso]));
       },
     },
   ]);
@@ -752,7 +765,7 @@ function openEdit(m) {
       const got = readDates('fHist');
       const missed = got && readDates('fAbs');
       if (!got || !missed) return false;
-      await change(isNew ? 'Membro adicionado' : 'Alterações salvas', () => {
+      await change(`${$('#fName').value.trim() || email || discord} ${isNew ? 'adicionado' : 'editado'}`, () => {
         const target = m || { uid: uid() };
         target.cat = cat;
         target.name = $('#fName').value.trim();
@@ -805,11 +818,232 @@ function openTokenModal(thenSave) {
   ]);
 }
 
+const LOG_MAX = 300;
+const BACKUP_URL = `https://raw.githubusercontent.com/${REPO}/backups/`;
+let committed = '[]';
+let backups = null;
+let backupError = false;
+
+const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+function diffMembers(before, after) {
+  const changes = [];
+  const next = new Map(after.map((m) => [m.uid, m]));
+  const prev = new Map(before.map((m) => [m.uid, m]));
+  before.forEach((m, i) => {
+    const now = next.get(m.uid);
+    if (!now) { changes.push({ uid: m.uid, name: who(m), type: 'del', at: i, old: m }); return; }
+    const old = {};
+    const neu = {};
+    for (const k of new Set([...Object.keys(m), ...Object.keys(now)])) {
+      if (!same(m[k], now[k])) { old[k] = m[k] ?? null; neu[k] = now[k] ?? null; }
+    }
+    if (Object.keys(neu).length) changes.push({ uid: m.uid, name: who(now), type: 'edit', old, new: neu });
+  });
+  after.forEach((m) => { if (!prev.has(m.uid)) changes.push({ uid: m.uid, name: who(m), type: 'add', new: m }); });
+  return JSON.parse(JSON.stringify(changes));
+}
+
+function addLog(text, changes) {
+  if (!text && !changes.length) return;
+  const entry = { id: uid(), at: new Date().toISOString(), by: mySlot()?.label || 'Desconhecido', text: text || 'Alteração', changes };
+  state.log = [...(state.log || []), entry].slice(-LOG_MAX);
+}
+
+function mergeLogs(a = [], b = []) {
+  const all = new Map([...a, ...b].map((x) => [x.id, x]));
+  return [...all.values()].sort((x, y) => x.at.localeCompare(y.at)).slice(-LOG_MAX);
+}
+
+function changeState(c) {
+  const m = state.members.find((x) => x.uid === c.uid);
+  if (c.type === 'add') return m ? (Object.keys(c.new).every((k) => same(m[k], c.new[k])) ? 'ready' : 'moved') : 'reverted';
+  if (c.type === 'del') return m ? 'reverted' : 'ready';
+  if (!m) return 'gone';
+  if (Object.keys(c.old).every((k) => same(m[k], c.old[k]))) return 'reverted';
+  return Object.keys(c.new).every((k) => same(m[k], c.new[k])) ? 'ready' : 'moved';
+}
+
+function revertChange(c) {
+  if (c.type === 'add') { state.members = state.members.filter((x) => x.uid !== c.uid); return; }
+  const m = state.members.find((x) => x.uid === c.uid);
+  if (c.type === 'del') {
+    if (!m) state.members.splice(Math.min(c.at, state.members.length), 0, JSON.parse(JSON.stringify(c.old)));
+    return;
+  }
+  if (!m) return;
+  for (const [k, v] of Object.entries(c.old)) {
+    if (v === null) delete m[k];
+    else m[k] = JSON.parse(JSON.stringify(v));
+  }
+}
+
+function changeLines(c) {
+  if (c.type === 'add') return ['adicionado ao painel'];
+  if (c.type === 'del') return ['retirado do painel'];
+  const lines = [];
+  const text = (v) => (v ? String(v) : 'vazio');
+  const names = { name: 'Nome', discord: 'ID', email: 'E-mail', note: 'Observação' };
+  for (const [k, label] of Object.entries(names)) {
+    if (k in c.new) lines.push(`${label}: ${text(c.old[k])} → ${text(c.new[k])}`);
+  }
+  if ('cat' in c.new) lines.push(`Categoria: ${CATS[c.old.cat] || 'nenhuma'} → ${CATS[c.new.cat] || 'nenhuma'}`);
+  if ('platforms' in c.new) {
+    const plats = (l) => (l || []).map((k) => PLATFORMS[k]?.label || k).join(', ') || 'nenhuma';
+    lines.push(`Plataformas: ${plats(c.old.platforms)} → ${plats(c.new.platforms)}`);
+  }
+  const dates = (label, a, b) => {
+    const x = a || [];
+    const y = b || [];
+    const added = y.filter((d) => !x.includes(d)).map(fmtDate);
+    const gone = x.filter((d) => !y.includes(d)).map(fmtDate);
+    if (added.length) lines.push(`${label} registrado: ${added.join(', ')}`);
+    if (gone.length) lines.push(`${label} apagado: ${gone.join(', ')}`);
+  };
+  const history = (o) => o.history || Object.values(o.delivered || {});
+  if ('history' in c.new || 'delivered' in c.new) dates('VIP', history(c.old), history(c.new));
+  if ('absences' in c.new) dates('Não trabalhou', c.old.absences, c.new.absences);
+  return lines;
+}
+
+function fmtFull(iso) {
+  const days = Math.round((dayStart(new Date()) - dayStart(iso)) / 86400000);
+  const day = days === 0 ? 'hoje' : (days === 1 ? 'ontem' : fmtDay(iso));
+  return `${day} às ${fmtTime(iso)}`;
+}
+
+async function loadBackups() {
+  try {
+    const r = await fetch(`${BACKUP_URL}index.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    backups = await r.json();
+    backupError = false;
+  } catch { backupError = true; }
+  renderBackup();
+}
+
+function renderBackup() {
+  const el = $('#backup');
+  const late = backups && Date.now() - new Date(backups.last).getTime() > 26 * 3600000;
+  el.classList.toggle('late', Boolean(late || (backupError && !backups)));
+  if (backups) el.textContent = `Último backup: ${fmtFull(backups.last)}${late ? ' (atrasado)' : ''}`;
+  else el.textContent = backupError ? 'Último backup: não consegui consultar' : 'Último backup: consultando…';
+}
+
+async function pullLatest() {
+  if (lsGet(LS.dirty) || saving) return;
+  try {
+    const blob = await loadRemote();
+    const o = await openBlob(blob, password);
+    if (lsGet(LS.dirty) || saving || !(o.data.updatedAt > state.updatedAt)) return;
+    applyOpened(o);
+    remoteBlob = blob;
+    baseUpdatedAt = o.data.updatedAt;
+    lsSet(LS.local, JSON.stringify(blob));
+    render();
+  } catch {}
+}
+
+async function openHistory(tab = 'log', person = '') {
+  if (!isAdmin()) return;
+  await pullLatest();
+  if (!isAdmin()) return;
+  const log = [...(state.log || [])].reverse();
+  const people = [...new Set(log.map((x) => x.by))];
+  const rows = log.filter((x) => !person || x.by === person).map((x) => {
+    const states = x.changes.map(changeState);
+    const can = states.some((s) => s === 'ready' || s === 'moved');
+    const done = states.length && states.every((s) => s === 'reverted');
+    const some = x.changes.slice(0, 6).map((c) => `<li><b>${esc(c.name)}</b> ${changeLines(c).map(esc).join('<br>')}</li>`).join('');
+    const more = x.changes.length > 6 ? `<li>e mais ${plural(x.changes.length - 6, 'membro', 'membros')}</li>` : '';
+    return `<li class="log">
+      <div><strong>${esc(x.text)}</strong><small>${esc(x.by)} · ${fmtFull(x.at)}</small>
+      ${x.changes.length ? `<ul>${some}${more}</ul>` : ''}</div>
+      ${can ? `<button type="button" class="btn" data-revert="${esc(x.id)}">Reverter</button>` : (done ? '<span class="tagline">Revertida</span>' : '')}</li>`;
+  }).join('');
+  const filterHtml = people.length > 1 ? `<label>Quem alterou <select id="fWho"><option value="">Todos</option>${people.map((p) =>
+    `<option ${p === person ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></label>` : '';
+  const saved = [...(backups?.items || [])].sort((a, b) => b.at.localeCompare(a.at) || a.kind.localeCompare(b.kind));
+  const bk = saved.map((x) => `<li class="log"><div><strong>${x.kind === 'mes' ? 'Backup do mês' : 'Backup'}</strong>
+    <small>${fmtDay(x.at)} às ${fmtTime(x.at)}</small></div>
+    <button type="button" class="btn" data-restore="${esc(x.file)}">Restaurar</button></li>`).join('');
+  openModal('Histórico', `
+    <div class="seg"><button type="button" class="chip" data-tab="log" aria-pressed="${tab === 'log'}">Alterações</button>
+      <button type="button" class="chip" data-tab="bk" aria-pressed="${tab === 'bk'}">Backups</button></div>
+    ${tab === 'log'
+      ? `${filterHtml}${rows ? `<ul class="logs">${rows}</ul>` : '<p class="muted">Nenhuma alteração registrada ainda. As próximas aparecem aqui.</p>'}`
+      : `<p class="muted">Salvo a cada 12 horas. Ficam os dos últimos 3 dias e um por mês dos últimos 2 meses. Restaurar troca só os membros; as senhas continuam as de agora.</p>
+         ${bk ? `<ul class="logs">${bk}</ul>` : '<p class="muted">Não encontrei backups agora.</p>'}`}`, [{ label: 'Fechar' }]);
+  const body = $('#modalBody');
+  body.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => openHistory(b.dataset.tab)));
+  $('#fWho')?.addEventListener('change', () => openHistory('log', $('#fWho').value));
+  body.querySelectorAll('[data-revert]').forEach((b) => b.addEventListener('click', () => revertEntry(b.dataset.revert, person)));
+  body.querySelectorAll('[data-restore]').forEach((b) => b.addEventListener('click', () => restoreBackup(b.dataset.restore)));
+}
+
+async function revertEntry(id, person) {
+  if (!isAdmin()) return;
+  const x = (state.log || []).find((e) => e.id === id);
+  if (!x) return;
+  const todo = x.changes.filter((c) => ['ready', 'moved'].includes(changeState(c)));
+  const moved = todo.some((c) => changeState(c) === 'moved');
+  const warn = moved ? '\n\nAtenção: isso foi alterado de novo depois. Reverter também desfaz a alteração mais nova nesses mesmos campos.' : '';
+  if (!todo.length || !confirm(`Reverter "${x.text}", de ${x.by}?${warn}`)) return;
+  todo.forEach(revertChange);
+  await commit(`Reverteu: ${x.text}`);
+  await openHistory('log', person);
+  toast('Alteração revertida');
+}
+
+async function restoreBackup(file) {
+  if (!isAdmin()) return;
+  let members;
+  try {
+    const r = await fetch(`${BACKUP_URL}${encodeURIComponent(file)}`, { cache: 'no-store' });
+    if (!r.ok) throw new Error(r.status);
+    const blob = await r.json();
+    const raw = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(blob.iv) }, await dataKey(dekRaw), unb64(blob.data));
+    members = JSON.parse(td.decode(raw)).members;
+    if (!Array.isArray(members)) throw new Error('formato');
+  } catch { toast('Não consegui abrir esse backup'); return; }
+  const n = diffMembers(state.members, members).length;
+  if (!n) { toast('O painel já está igual a esse backup'); return; }
+  const item = backups.items.find((x) => x.file === file);
+  const when = `${fmtDay(item.at)} às ${fmtTime(item.at)}`;
+  if (!confirm(`Restaurar o backup de ${when}?\n\nEle tem ${plural(members.length, 'membro', 'membros')} e muda ${plural(n, 'cadastro', 'cadastros')}. Dá para reverter depois pelo histórico.`)) return;
+  state.members = members;
+  await commit(`Restaurou o backup de ${when}`);
+  $('#modal').close();
+  toast('Backup restaurado');
+}
+
+const REPORT_ORDER = ['android', 'tablet', 'desktop', 'ios', 'similar'];
+
+function reportText(cat) {
+  const groups = new Map([...REPORT_ORDER, 'none'].map((k) => [k, []]));
+  for (const m of state.members.filter((x) => x.cat === cat)) {
+    const plats = REPORT_ORDER.filter((k) => platsOf(m).includes(k));
+    const multi = plats.length > 1 ? ` (${plats.map((k) => PLATFORMS[k].label.replace('Android · ', '')).join('/')})` : '';
+    const id = m.discord ? `<@${m.discord}>` : (m.name || 'sem ID');
+    groups.get(plats[0] || 'none').push(`${id}${multi}\n${m.email || 'sem e-mail'}`);
+  }
+  return [...groups].filter(([, l]) => l.length)
+    .map(([k, l]) => `${PLATFORMS[k]?.label || 'Sem plataforma'}\n${l.join('\n')}`).join('\n\n');
+}
+
+async function copyReport() {
+  const n = state.members.filter((m) => m.cat === currentCat).length;
+  if (!n) { toast('Nenhum membro nesta aba'); return; }
+  await copyText(reportText(currentCat));
+  toast(`Relatório de ${CATS[currentCat]} copiado: ${plural(n, 'membro', 'membros')}`);
+}
+
 function openSettings() {
   const me = mySlot();
   const admin = isAdmin();
   const actions = [];
   if (admin) {
+    actions.push({ label: 'Histórico e backups', onClick: () => { setTimeout(openHistory, 0); } });
     actions.push({ label: 'Senhas de acesso', onClick: () => { setTimeout(openPasswords, 0); } });
     actions.push({ label: 'Token do GitHub', onClick: () => { setTimeout(() => openTokenModal(false), 0); } });
   }
@@ -856,7 +1090,7 @@ function openPasswords() {
         if (!label) { toast('Coloque o nome de quem vai usar'); return false; }
         if (!pwValid($('#fPw1').value, $('#fPw2').value)) return false;
         slots = [...slots, await makeSlot(label, $('#fPw1').value, uid(), 'member')];
-        await commit();
+        await commit(`Senha de ${label} adicionada`);
         toast(`Senha de ${label} adicionada — salve no GitHub`);
         setTimeout(openPasswords, 0);
       },
@@ -866,7 +1100,7 @@ function openPasswords() {
     const sl = slots.find((x) => x.id === b.dataset.rm);
     if (!sl || !confirm(`Remover a senha de ${sl.label}?`)) return;
     slots = slots.filter((x) => x.id !== sl.id);
-    await commit();
+    await commit(`Senha de ${sl.label} removida`);
     toast(`Senha de ${sl.label} removida — salve no GitHub`);
     openPasswords();
   }));
@@ -875,7 +1109,7 @@ function openPasswords() {
     const name = sl && prompt('Novo nome:', sl.label);
     if (!name || !name.trim()) return;
     slots = slots.map((x) => (x.id === sl.id ? { ...x, label: name.trim() } : x));
-    await commit();
+    await commit(`Senha de ${sl.label} renomeada para ${name.trim()}`);
     openPasswords();
   }));
   const label = $('#fLabel');
@@ -898,7 +1132,7 @@ function openChangePw() {
         slots = slots.map((x) => (x.id === mySlotId ? fresh : x));
         password = a;
         if (lsGet(LS.pw)) lsSet(LS.pw, a);
-        await commit();
+        await commit('Trocou a própria senha');
         toast('Senha trocada — salve no GitHub');
       },
     },
@@ -906,7 +1140,7 @@ function openChangePw() {
 }
 
 function exportBackup() {
-  const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ ...state, log: undefined }, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
   a.download = `vip-backup-${new Date().toISOString().slice(0, 10)}.json`;
@@ -957,6 +1191,8 @@ $('#agenda').addEventListener('click', (e) => {
 $('#sort').value = lsGet(LS.sort) || 'list';
 $('#sort').addEventListener('change', () => { lsSet(LS.sort, $('#sort').value); render(); });
 $('#mentions').addEventListener('click', copyMentions);
+$('#report').addEventListener('click', copyReport);
+$('#historyBtn').addEventListener('click', () => openHistory());
 $('#platFilter').addEventListener('change', render);
 $('#addBtn').addEventListener('click', () => openEdit(null));
 $('#saveGh').addEventListener('click', () => saveToGitHub());

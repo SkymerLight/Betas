@@ -1,0 +1,44 @@
+name: Backup
+
+on:
+  schedule:
+    - cron: '17 3,15 * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/backup.yml
+      - tools/backup.mjs
+
+permissions:
+  contents: write
+
+concurrency:
+  group: backup
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Atualiza a branch de backups
+        run: |
+          set -euo pipefail
+          DIR="$RUNNER_TEMP/backups"
+          mkdir -p "$DIR"
+          CODE=0
+          git ls-remote --exit-code --heads origin backups > /dev/null || CODE=$?
+          if [ "$CODE" = 0 ]; then
+            git fetch --depth=1 origin backups
+            git archive FETCH_HEAD | tar -x -C "$DIR"
+          elif [ "$CODE" != 2 ]; then
+            exit 1
+          fi
+          node tools/backup.mjs data.enc.json "$DIR"
+          export GIT_DIR="$PWD/.git" GIT_WORK_TREE="$DIR" GIT_INDEX_FILE="$RUNNER_TEMP/backups.index"
+          cd "$DIR"
+          git add -A .
+          export GIT_AUTHOR_NAME="github-actions[bot]" GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
+          export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+          COMMIT=$(git commit-tree "$(git write-tree)" -m "Backups do painel")
+          git push --force origin "$COMMIT:refs/heads/backups"

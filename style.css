@@ -91,6 +91,8 @@ select option { background: var(--card); }
 #settingsBtn { width: 44px; padding: 0; flex: none; }
 #headline { font-size: clamp(28px, 3.6vw, 38px); margin-top: 26px; text-wrap: balance; }
 #today { margin-top: 6px; color: var(--muted); }
+.backup { margin-top: 2px; font-size: 14px; color: var(--muted); }
+.backup.late { color: var(--pending); }
 
 .agenda { display: flex; gap: 4px; margin: 20px -16px 0; padding: 4px 16px; overflow-x: auto; scrollbar-width: none; }
 .agenda::-webkit-scrollbar, .chips::-webkit-scrollbar { display: none; }
@@ -129,7 +131,8 @@ select option { background: var(--card); }
 .chip.done { --chip: var(--ok); }
 .chip.remove { --chip: var(--danger); }
 .chip[aria-pressed="true"] { background: #2a2450; border-color: var(--accent); }
-.mentions { padding: 0 6px; margin: 4px 0 6px -6px; font-weight: 600; gap: 5px; }
+.tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0 14px; }
+#mentions { padding: 0 8px; gap: 5px; }
 
 .list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .item {
@@ -260,6 +263,16 @@ dialog::backdrop { background: rgb(4 5 9 / .75); }
 .you { font-size: 13px; font-weight: 600; color: var(--muted); }
 .you.gold { color: var(--gold); }
 .add-box { padding-top: 8px; }
+
+.seg { display: flex; gap: 8px; }
+.logs { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.log { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 14px; background: var(--bg); }
+.log > div { flex: 1; overflow-wrap: anywhere; }
+.log strong { display: block; line-height: 1.3; }
+.log small, .tagline { font-size: 14px; color: var(--muted); }
+.log ul { margin: 8px 0 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: 14px; color: var(--muted); }
+.log ul b { color: var(--text); font-weight: 600; }
+.log .btn { flex: none; padding: 0 12px; }
 
 .toast {
   position: fixed; z-index: 20; left: 50%; bottom: 24px; transform: translateX(-50%);

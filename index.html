@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
   <section id="lock" class="lock">
@@ -48,6 +48,7 @@
         </div>
         <h2 id="headline"></h2>
         <p id="today"></p>
+        <p id="backup" class="backup"></p>
         <div id="agenda" class="agenda" role="group" aria-label="Quem vence nos próximos 30 dias"></div>
       </div>
     </header>
@@ -78,7 +79,11 @@
       </div>
 
       <div id="chips" class="chips" role="group" aria-label="Situação"></div>
-      <button id="mentions" class="btn quiet mentions" type="button">Copiar menções destes <b></b> para o Discord</button>
+      <div class="tools">
+        <button id="report" class="btn" type="button">Copiar relatório</button>
+        <button id="historyBtn" class="btn" type="button" hidden>Histórico</button>
+        <button id="mentions" class="btn quiet" type="button">Copiar menções destes <b></b></button>
+      </div>
 
       <ul id="list" class="list"></ul>
       <p id="empty" class="empty-state" hidden>Ninguém aparece com esses filtros.</p>
@@ -95,6 +100,6 @@
 
   <div id="toast" class="toast" role="status" hidden></div>
 
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>
