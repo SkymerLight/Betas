@@ -15,6 +15,8 @@ const PLATFORMS = {
 };
 const CYCLE_DAYS = 30; // o VIP vale 30 dias a partir da entrega
 const SOON_DAYS = 5;   // "vencendo" quando faltam até 5 dias
+const IDLE_CYCLES = 2; // sugere retirar após 2 ciclos seguidos marcados como "não trabalhou"
+const IDLE_DAYS = CYCLE_DAYS * IDLE_CYCLES; // ou após 60 dias sem receber VIP
 
 const LS = {
   local: 'vip.localBlob',   // cópia local criptografada (sempre a mais recente)
@@ -356,8 +358,15 @@ function setDeliveries(m, list) {
 }
 function lastDelivery(m) { const h = deliveries(m); return h.length ? h[h.length - 1] : null; }
 function dayStart(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
-function nextDue(m) {
+// Ciclos marcados como "não trabalhou" depois da última entrega (uma entrega zera a contagem)
+function absences(m) {
   const last = lastDelivery(m);
+  return [...(m.absences || [])].sort().filter((d) => !last || d > last);
+}
+// Próxima avaliação: 30 dias depois da última entrega ou do último "não trabalhou"
+function nextDue(m) {
+  const abs = absences(m);
+  const last = abs.length ? abs[abs.length - 1] : lastDelivery(m);
   if (!last) return null;
   const d = dayStart(last);
   d.setDate(d.getDate() + CYCLE_DAYS);
@@ -368,7 +377,19 @@ function daysLeft(m) {
   return n ? Math.round((n - dayStart(new Date())) / 86400000) : null;
 }
 function fmtDay(d) { return new Date(d).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }); }
-function isDone(m) { const d = daysLeft(m); return d !== null && d > 0; }
+function isActive(m) { const d = daysLeft(m); return d !== null && d > 0; }
+function isDone(m) { return isActive(m) && !absences(m).length; }
+function isAbsent(m) { return isActive(m) && absences(m).length > 0; } // já avaliado neste ciclo, sem VIP
+function isPending(m) { return !isActive(m); }
+// Dias parado: desde a última entrega ou, para quem nunca recebeu, desde o primeiro "não trabalhou"
+function idleSince(m) { return lastDelivery(m) || absences(m)[0] || null; }
+function idleDays(m) {
+  const since = idleSince(m);
+  return since ? Math.round((dayStart(new Date()) - dayStart(since)) / 86400000) : 0;
+}
+function shouldRemove(m) {
+  return !isDone(m) && (absences(m).length >= IDLE_CYCLES || idleDays(m) >= IDLE_DAYS);
+}
 function isSoon(m) { return isDone(m) && daysLeft(m) <= SOON_DAYS; }
 
 function renderSync() {
@@ -402,7 +423,8 @@ function render() {
   const doneCount = inTab.filter(isDone).length;
   const pct = inTab.length ? Math.round((doneCount / inTab.length) * 100) : 0;
   $('#statDone').textContent = doneCount;
-  $('#statPending').textContent = inTab.length - doneCount;
+  $('#statPending').textContent = inTab.filter(isPending).length;
+  $('#statRemove').textContent = inTab.filter(shouldRemove).length;
   $('#statSoon').textContent = inTab.filter(isSoon).length;
   $('#statPct').textContent = `${pct}%`;
   $('#statBar').style.width = `${pct}%`;
@@ -413,7 +435,9 @@ function render() {
   const items = state.members.filter((m) => {
     if (m.cat !== currentCat) return false;
     if (q && !`${m.name || ''} ${m.discord} ${m.email} ${m.note || ''}`.toLowerCase().includes(q)) return false;
-    if (filter === 'pending' && isDone(m)) return false;
+    if (filter === 'pending' && !isPending(m)) return false;
+    if (filter === 'absent' && !absences(m).length) return false;
+    if (filter === 'remove' && !shouldRemove(m)) return false;
     if (filter === 'done' && !isDone(m)) return false;
     if (filter === 'soon' && !isSoon(m)) return false;
     if (plat === 'none' && platsOf(m).length) return false;
@@ -436,7 +460,7 @@ function render() {
         ${val ? `<button class="btn small copy" data-act="copy" data-kind="${kind}" data-uid="${m.uid}"${kind === 'id' ? ' title="Copia como &lt;@id&gt;"' : ''}>${copyIc}Copiar</button>` : ''}
       </div>`;
     return `
-      <li class="item p-${pkey} ${done ? 'done' : ''} ${isSoon(m) ? 'soon' : ''} ${isLast ? 'last' : ''}" data-uid="${m.uid}" style="animation-delay:${Math.min(i, 15) * 25}ms">
+      <li class="item p-${pkey} ${done ? 'done' : ''} ${isSoon(m) ? 'soon' : ''} ${shouldRemove(m) ? 'idle-item' : ''} ${isLast ? 'last' : ''}" data-uid="${m.uid}" style="animation-delay:${Math.min(i, 15) * 25}ms">
         <div class="who">
           <div class="avatar">${esc(initials(m.name))}</div>
           <div class="who-text">
@@ -455,9 +479,15 @@ function render() {
           </div>
           ${done
             ? `<button class="btn small ghost" data-act="toggle" data-uid="${m.uid}" title="Voltar para pendente">Desfazer</button>`
-            : `<button class="btn small ok" data-act="toggle" data-uid="${m.uid}">✓ Marcar entregue</button>`}
+            : `<div class="choice">
+                <button class="btn small ok" data-act="toggle" data-uid="${m.uid}">✓ Marcar entregue</button>
+                ${isAbsent(m)
+                  ? `<button class="btn small ghost" data-act="undo-absent" data-uid="${m.uid}">Desfazer falta</button>`
+                  : `<button class="btn small absent" data-act="absent" data-uid="${m.uid}" title="Não recebe o VIP neste ciclo">✕ Não trabalhou</button>`}
+              </div>`}
           <button class="btn small" data-act="edit" data-uid="${m.uid}">Editar</button>
         </div>
+        ${idleHtml(m)}
         ${m.note ? `<div class="note">${esc(m.note)}</div>` : ''}
       </li>`;
   }).join('');
@@ -526,6 +556,11 @@ function statusHtml(m) {
       <span class="pill done">Entregue</span>
       <span class="when">${fmtDate(last)}</span>`;
   }
+  if (isAbsent(m)) {
+    return `
+      <span class="pill absent">Não trabalhou</span>
+      <span class="when">${fmtDate(absences(m).pop())}</span>`;
+  }
   return `
       <span class="pill pending">Pendente</span>
       <span class="when">${last ? `última: ${fmtDate(last)}` : 'nunca recebeu'}</span>`;
@@ -543,9 +578,52 @@ function nextHtml(m) {
   }
   const cls = left <= SOON_DAYS ? 'soon' : '';
   return `
-      <span class="eyebrow">Próxima</span>
-      <strong class="nx-date ${cls}">${fmtDay(nextDue(m))}</strong>
-      <span class="nx-left ${cls}">${left === 1 ? 'vence amanhã' : `faltam ${left} dias`}</span>`;
+      <span class="eyebrow">${isAbsent(m) ? 'Reavaliar' : 'Próxima'}</span>
+      <strong class="nx-date ${isAbsent(m) ? 'muted' : cls}">${fmtDay(nextDue(m))}</strong>
+      <span class="nx-left ${cls}">${left === 1 ? (isAbsent(m) ? 'amanhã' : 'vence amanhã') : `faltam ${left} dias`}</span>`;
+}
+
+// Aviso de quem está parado, com a sugestão de retirar
+function idleHtml(m) {
+  const n = absences(m).length;
+  const remove = shouldRemove(m);
+  if (isDone(m) || (!n && !remove)) return '';
+  const days = idleDays(m);
+  const parts = [];
+  if (days > 0) {
+    const what = n ? 'Sem trabalhar' : 'Sem receber VIP';
+    parts.push(`<b>${what} há ${days} ${days === 1 ? 'dia' : 'dias'}</b> (desde ${fmtDay(idleSince(m))})`);
+  }
+  if (n) parts.push(`não trabalhou em ${n} ${n === 1 ? 'ciclo' : 'ciclos seguidos'}`);
+  if (remove) parts.push('sugestão: retirar da equipe');
+  return `
+        <div class="idle ${remove ? 'remove' : ''}">
+          <span>${remove ? '⚠ ' : ''}${parts.join(' · ')}</span>
+          ${remove ? `<button class="btn small danger" data-act="remove" data-uid="${m.uid}">Retirar da equipe</button>` : ''}
+        </div>`;
+}
+
+async function setAbsent(m, on) {
+  const list = [...(m.absences || [])].sort();
+  if (on) list.push(new Date().toISOString());
+  else list.pop();
+  m.absences = list;
+  await commit();
+}
+
+function onRemove(m) {
+  openModal('Retirar da equipe?', `
+    <p>Retirar <b>${esc(m.name || m.email || m.discord)}</b> da aba <b>${CATS[m.cat]}</b>?</p>
+    <p class="muted">O cadastro e o histórico de entregas são apagados do painel.</p>`, [
+    { label: 'Cancelar' },
+    {
+      label: 'Retirar', cls: 'danger', onClick: async () => {
+        state.members = state.members.filter((x) => x.uid !== m.uid);
+        await commit();
+        toast('Membro retirado da equipe');
+      },
+    },
+  ]);
 }
 
 async function setDelivered(m, on) {
@@ -598,6 +676,7 @@ function openEdit(m) {
       target.platforms = [...document.querySelectorAll('input[name="fPlat"]:checked')].map((x) => x.value);
       delete target.platform;
       // A data editada substitui a última entrega (ou cria uma, se não houver)
+      if ($('#fAbsClear')?.checked) target.absences = [];
       const h = deliveries(target);
       const prev = h.pop();
       const del = $('#fDel').value;
@@ -628,7 +707,12 @@ function openEdit(m) {
         <button type="button" class="btn small" id="fDelNow">Agora</button>
         <button type="button" class="btn small" id="fDelClear">Apagar última entrega</button>
       </div>
-    </div>`, actions);
+    </div>
+    ${m && absences(m).length ? `
+    <div class="abs-box">
+      <span>Não trabalhou em: <b>${absences(m).map(fmtDay).join(' · ')}</b></span>
+      <label class="check"><input id="fAbsClear" type="checkbox"> Apagar essas faltas</label>
+    </div>` : ''}`, actions);
   $('#fDelNow').addEventListener('click', () => { $('#fDel').value = toLocalInput(new Date().toISOString()); $('#fDel').dataset.cleared = ''; });
   $('#fDelClear').addEventListener('click', () => { $('#fDel').value = ''; $('#fDel').dataset.cleared = '1'; });
 }
@@ -771,6 +855,9 @@ $('#list').addEventListener('click', (e) => {
   if (!m) return;
   if (b.dataset.act === 'copy') onCopy(m, b.dataset.kind, b);
   if (b.dataset.act === 'toggle') onToggle(m);
+  if (b.dataset.act === 'absent') setAbsent(m, true);
+  if (b.dataset.act === 'undo-absent') setAbsent(m, false);
+  if (b.dataset.act === 'remove') onRemove(m);
   if (b.dataset.act === 'edit') openEdit(m);
 });
 
