@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@500;600;700&family=Chakra+Petch:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
   <div class="bg" aria-hidden="true">
@@ -37,7 +37,8 @@
         <h1>Controle VIP</h1>
       </div>
       <div class="lock-body">
-        <p>Área restrita. Digite a sua senha para abrir o painel.</p>
+        <p>Área restrita. Entre com o seu usuário e a sua senha.</p>
+        <input id="lockUser" type="text" name="username" placeholder="Usuário" aria-label="Usuário" autocomplete="username" autocapitalize="none" spellcheck="false" required>
         <input id="lockPw" type="password" placeholder="Senha" aria-label="Senha" autocomplete="current-password" required>
         <label class="check"><input id="lockRemember" type="checkbox"> Lembrar neste aparelho</label>
         <button class="btn primary" type="submit">Entrar</button>
@@ -156,6 +157,6 @@
 
   <div id="toast" class="toast" role="status" hidden></div>
 
-  <script src="app.js?v=7"></script>
+  <script src="app.js?v=8"></script>
 </body>
 </html>

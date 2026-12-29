@@ -16,6 +16,7 @@ Site estático (GitHub Pages) para controlar a entrega do VIP de 30 dias.
 - A agenda do topo mostra quem vence em cada um dos próximos 30 dias; toque no dia para filtrar.
 - Dá para instalar no celular: menu do navegador → **Adicionar à tela inicial**.
 - Os dados ficam em `data.enc.json`, **criptografados** (AES-GCM + PBKDF2). Sem uma senha válida ninguém lê.
+- O login pede usuário (o nome que aparece na Equipe) e senha.
 - Várias senhas (uma por pessoa) abrem o mesmo painel: aba **Equipe**.
 - Edições salvam na hora no navegador; **Salvar** grava no repositório
   (precisa de um fine-grained token com *Contents: Read and write* só neste repo).

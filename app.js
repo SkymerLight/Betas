@@ -74,6 +74,8 @@ const LS = {
   token: 'vip.ghToken',
   tab: 'vip.tab',
   sort: 'vip.sort',
+  user: 'vip.user',
+  slot: 'vip.slot',
   scene: 'vip.scene',
   last: 'vip.lastCopied',
 };
@@ -174,13 +176,17 @@ async function encryptData(obj) {
   return { v: 2, slots, iv: b64(iv), data: b64(ct) };
 }
 
-async function openBlob(blob, pw) {
+const userKey = (name) => String(name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, ' ').toLowerCase();
+const byUser = (name) => (sl) => userKey(sl.label) === userKey(name);
+const bySlot = (id) => (sl) => sl.id === id;
+
+async function openBlob(blob, pw, match = () => true) {
   if (blob.v !== 2) {
     const key = await pwKey(pw, unb64(blob.salt), blob.iter);
     const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(blob.iv) }, key, unb64(blob.data));
     return { data: JSON.parse(td.decode(pt)), dek: null, slots: null, slotId: null };
   }
-  for (const sl of blob.slots) {
+  for (const sl of blob.slots.filter(match)) {
     let dek;
     try {
       const k = await pwKey(pw, unb64(sl.salt), sl.iter);
@@ -247,7 +253,7 @@ async function saveToGitHub({ force = false, auto = false } = {}) {
     const current = await ghGetFile();
     if (current && !force) {
       let remote;
-      try { remote = await openBlob(current.blob, password); } catch {
+      try { remote = await openBlob(current.blob, password, bySlot(mySlotId)); } catch {
         throw new Error('sua senha não abre mais a versão do GitHub (foi removida ou trocada).');
       }
       if (remote.data.updatedAt > baseUpdatedAt && remote.data.updatedAt !== state.updatedAt) {
@@ -257,7 +263,7 @@ async function saveToGitHub({ force = false, auto = false } = {}) {
     }
     if (current && force) {
       let lost;
-      try { lost = await openBlob(current.blob, password); } catch {
+      try { lost = await openBlob(current.blob, password, bySlot(mySlotId)); } catch {
         throw new Error('sua senha não abre mais a versão do GitHub (foi removida ou trocada).');
       }
       adoptAccess(lost);
@@ -351,13 +357,13 @@ function need(perm) {
   return false;
 }
 
-async function unlock(pw, remember) {
+async function unlock(pw, remember, match) {
   if (!remoteBlob) remoteBlob = await loadRemote();
-  const remote = await openBlob(remoteBlob, pw);
+  const remote = await openBlob(remoteBlob, pw, match);
 
   let local = null;
   const raw = lsGet(LS.local);
-  if (raw) { try { local = await openBlob(JSON.parse(raw), pw); } catch {} }
+  if (raw) { try { local = await openBlob(JSON.parse(raw), pw, bySlot(remote.slotId)); } catch {} }
 
   const useLocal = local && local.data.updatedAt > remote.data.updatedAt;
   applyOpened(useLocal ? local : remote);
@@ -379,7 +385,11 @@ async function unlock(pw, remember) {
     lsDel(LS.dirty);
     lsSet(LS.local, JSON.stringify(remoteBlob));
   }
-  if (remember) lsSet(LS.pw, pw);
+  if (remember) {
+    lsSet(LS.pw, pw);
+    lsSet(LS.slot, mySlotId);
+  }
+  lsSet(LS.user, mySlot().label);
 
   $('#lock').hidden = true;
   $('#app').hidden = false;
@@ -395,10 +405,10 @@ $('#lockForm').addEventListener('submit', async (e) => {
   const err = $('#lockErr');
   err.hidden = true;
   try {
-    await unlock($('#lockPw').value, $('#lockRemember').checked);
+    await unlock($('#lockPw').value, $('#lockRemember').checked, byUser($('#lockUser').value));
   } catch (ex) {
     err.textContent = ex instanceof DOMException || ex.name === 'OperationError'
-      ? 'Senha incorreta.' : ex.message;
+      ? 'Usuário ou senha incorretos.' : ex.message;
     err.hidden = false;
   }
 });
@@ -1041,7 +1051,7 @@ async function pullLatest() {
   if (!state || lsGet(LS.dirty) || saving || $('#modal').open) return;
   try {
     const blob = await loadRemote();
-    const o = await openBlob(blob, password);
+    const o = await openBlob(blob, password, bySlot(mySlotId));
     if (lsGet(LS.dirty) || saving || $('#modal').open || !(o.data.updatedAt > state.updatedAt)) return;
     applyOpened(o);
     remoteBlob = blob;
@@ -1190,8 +1200,9 @@ async function setRole(id, role) {
 async function renamePerson(id) {
   const sl = slots.find((x) => x.id === id);
   if (!sl || !canManage(sl)) return;
-  const name = prompt('Novo nome:', sl.label)?.trim();
+  const name = prompt(`Novo usuário de ${sl.label} (é o nome usado para entrar):`, sl.label)?.trim();
   if (!name) return;
+  if (slots.some((x) => x.id !== id && userKey(x.label) === userKey(name))) { toast('Já existe alguém com esse usuário'); return; }
   slots = slots.map((x) => (x.id === id ? { ...x, label: name } : x));
   await commit(`Acesso de ${sl.label} renomeado para ${name}`);
 }
@@ -1230,8 +1241,8 @@ function openAddPerson() {
   if (!need('invite')) return;
   const gives = rolesICanGive();
   openModal('Adicionar pessoa', `
-    <p class="muted">Cada pessoa entra com a própria senha e vê o que o cargo dela permite.</p>
-    <label>Nome <input id="fLabel" placeholder="Ex.: João" autocomplete="off"></label>
+    <p class="muted">A pessoa entra com esse usuário e essa senha, e vê o que o cargo dela permite.</p>
+    <label>Usuário <input id="fLabel" placeholder="Ex.: João" autocomplete="off"></label>
     <label>Cargo <select id="fRole">${gives.map((r) => `<option value="${r}" ${r === 'moderador' ? 'selected' : ''}>${ROLES[r].label}</option>`).join('')}</select></label>
     <div class="row2">
       <label>Senha <input id="fPw1" type="password" autocomplete="new-password"></label>
@@ -1243,8 +1254,8 @@ function openAddPerson() {
         const label = $('#fLabel').value.trim();
         const role = $('#fRole').value;
         if (!need('invite') || !rolesICanGive().includes(role)) return false;
-        if (!label) { toast('Coloque o nome da pessoa'); return false; }
-        if (slots.some((x) => x.label.toLowerCase() === label.toLowerCase())) { toast('Já existe alguém com esse nome'); return false; }
+        if (!label) { toast('Coloque o usuário da pessoa'); return false; }
+        if (slots.some((x) => userKey(x.label) === userKey(label))) { toast('Já existe alguém com esse usuário'); return false; }
         if (!pwValid($('#fPw1').value, $('#fPw2').value)) return false;
         slots = [...slots, await makeSlot(label, $('#fPw1').value, uid(), role)];
         await commit(`Acesso de ${label} criado como ${ROLES[role].label}`);
@@ -1522,7 +1533,9 @@ window.addEventListener('beforeunload', (e) => {
 });
 
 (async () => {
+  $('#lockUser').value = lsGet(LS.user) || '';
   const saved = lsGet(LS.pw);
   if (!saved) return;
-  try { await unlock(saved, true); } catch { lsDel(LS.pw); }
+  const slot = lsGet(LS.slot);
+  try { await unlock(saved, true, slot ? bySlot(slot) : undefined); } catch (e) { if (e.name === 'OperationError') lsDel(LS.pw); }
 })();
