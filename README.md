@@ -1,11 +1,19 @@
 # Controle VIP — Betas & Similar
 
-Site estático (GitHub Pages) para controlar a entrega do VIP mensal.
+Site estático (GitHub Pages) para controlar a entrega do VIP de 30 dias.
 
-- Abas **Betas** e **Similar**, com ID do Discord e e-mail de cada membro.
-- Botão **Copiar** (ID, `<@id>` ou e-mail) → confirma **OK, entregue** para marcar o mês.
-- Editar, adicionar e excluir membros pelo próprio site.
+- Abas **Betas** e **Similar**, com nome, ID do Discord, e-mail e plataformas de cada membro.
+- **Copiar** copia o `<@id>` ou o e-mail. **Copiar menções** copia o `<@id>` de todos os que estão na tela.
+- **Marcar entregue** registra agora; o botão de calendário (ou tocar na data do card) registra ou corrige outro dia.
+- **Não trabalhou** registra a falta do ciclo. Com 2 faltas seguidas, ou 60 dias sem VIP, o painel sugere retirar da equipe.
+- A agenda do topo mostra quem vence em cada um dos próximos 30 dias; toque no dia para filtrar.
+- Dá para instalar no celular: menu do navegador → **Adicionar à tela inicial**.
 - Os dados ficam em `data.enc.json`, **criptografados** (AES-GCM + PBKDF2). Sem uma senha válida ninguém lê.
-- Várias senhas (uma por pessoa) abrem o mesmo painel: ⚙ → **Senhas de acesso**.
-- Edições salvam na hora no navegador; **Salvar no GitHub** grava no repositório
+- Várias senhas (uma por pessoa) abrem o mesmo painel: Configurações → **Senhas de acesso**.
+- Edições salvam na hora no navegador; **Salvar** grava no repositório
   (precisa de um fine-grained token com *Contents: Read and write* só neste repo).
+
+## Ferramentas
+
+- `VIP_PW="senha" node tools/encrypt.mjs dados.json > data.enc.json`: gera o arquivo criptografado a partir de um JSON.
+- `node tools/recuperar-senha.mjs`: cria uma senha principal nova usando outra senha cadastrada. Os membros não mudam.

@@ -1,5 +1,3 @@
-// Gera data.enc.json a partir de um JSON em texto puro (mesmo formato do site).
-// Uso: VIP_PW="senha" node tools/encrypt.mjs dados.json > data.enc.json
 import { readFileSync } from 'node:fs';
 import { webcrypto as crypto } from 'node:crypto';
 

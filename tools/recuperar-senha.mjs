@@ -1,7 +1,3 @@
-// Recupera a senha principal usando outra senha cadastrada (ex.: a de uma senha secundária).
-// Abre a chave dos dados com a senha que você sabe e grava uma senha nova no lugar da principal.
-// Os membros não mudam. Uso (no PowerShell, dentro da pasta do projeto):
-//   node tools/recuperar-senha.mjs
 import { readFileSync, writeFileSync } from 'node:fs';
 import { webcrypto as crypto } from 'node:crypto';
 
@@ -11,7 +7,6 @@ const te = new TextEncoder();
 const b64 = (b) => Buffer.from(b).toString('base64');
 const ub = (s) => Buffer.from(s, 'base64');
 
-// Lê uma senha sem mostrar o que é digitado
 function ask(question) {
   return new Promise((resolve) => {
     process.stdout.write(question);
@@ -47,7 +42,6 @@ async function pwKey(pw, salt, iter, usage) {
     base, { name: 'AES-GCM', length: 256 }, false, [usage]);
 }
 
-// Para testes automáticos: RECUP_KNOWN e RECUP_NEW pulam as perguntas
 const env = process.env;
 if (!(env.RECUP_KNOWN && env.RECUP_NEW) && !process.stdin.isTTY) {
   console.error('Rode este script no PowerShell (ou Prompt de Comando), não no Git Bash.');
@@ -88,7 +82,6 @@ blob.slots[target.i] = {
   id: target.sl.id, label: target.sl.label, role: 'admin',
   iter: ITERATIONS, salt: b64(salt), iv: b64(iv), key: b64(wrapped),
 };
-// Marca os dados como alterados agora, para quem estiver com o painel aberto receber o aviso de conflito
 const dk = await crypto.subtle.importKey('raw', dek, 'AES-GCM', false, ['encrypt', 'decrypt']);
 const data = JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: ub(blob.iv) }, dk, ub(blob.data))));
 data.updatedAt = new Date().toISOString();

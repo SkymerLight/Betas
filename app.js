@@ -1,43 +1,57 @@
 'use strict';
 
-// ===== Configuração =====
 const REPO = 'SkymerLight/Betas';
 const BRANCH = 'main';
 const DATA_FILE = 'data.enc.json';
 const ITERATIONS = 250000;
 const CATS = { betas: 'Betas', similar: 'Similar' };
 const PLATFORMS = {
-  android: { label: 'Android', icon: '🤖' },
-  tablet: { label: 'Android · Tablet', icon: '📱' },
-  ios: { label: 'iOS', icon: '' },
-  desktop: { label: 'Desktop', icon: '🖥️' },
-  similar: { label: 'Similar', icon: '✦' },
+  android: { label: 'Android' },
+  tablet: { label: 'Android · Tablet' },
+  ios: { label: 'iOS' },
+  desktop: { label: 'Desktop' },
+  similar: { label: 'Similar' },
 };
-const CYCLE_DAYS = 30; // o VIP vale 30 dias a partir da entrega
-const SOON_DAYS = 5;   // "vencendo" quando faltam até 5 dias
-const IDLE_CYCLES = 2; // sugere retirar após 2 ciclos seguidos marcados como "não trabalhou"
-const IDLE_DAYS = CYCLE_DAYS * IDLE_CYCLES; // ou após 60 dias sem receber VIP
+const ICONS = {
+  android: '<path d="M4 17a8 8 0 0 1 16 0zM7 6l2 3.5M17 6l-2 3.5M9 14h.01M15 14h.01"/>',
+  tablet: '<rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M11 18h2"/>',
+  ios: '<rect x="7" y="2.5" width="10" height="19" rx="2.8"/><path d="M11 5.5h2"/>',
+  desktop: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M9 20h6M12 16v4"/>',
+  similar: '<path d="M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4z"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 2.5V6M16 2.5V6"/>',
+  pencil: '<path d="M4 20l1-4.5L16.5 4 20 7.5 8.5 19z"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13"/>',
+};
+const CYCLE_DAYS = 30;
+const SOON_DAYS = 5;
+const IDLE_CYCLES = 2;
+const IDLE_DAYS = CYCLE_DAYS * IDLE_CYCLES;
 
 const LS = {
-  local: 'vip.localBlob',   // cópia local criptografada (sempre a mais recente)
-  dirty: 'vip.dirty',       // '1' quando há alterações não enviadas ao GitHub
-  pw: 'vip.pw',             // senha, só se "lembrar neste aparelho"
-  token: 'vip.ghToken',     // token do GitHub para salvar
+  local: 'vip.localBlob',
+  dirty: 'vip.dirty',
+  pw: 'vip.pw',
+  token: 'vip.ghToken',
   tab: 'vip.tab',
-  last: 'vip.lastCopied',  // último ID/e-mail copiado (para destacar)
+  sort: 'vip.sort',
+  last: 'vip.lastCopied',
 };
 
-// ===== Estado =====
-let state = null;          // { updatedAt, members: [...] }
+let state = null;
 let password = null;
-let remoteBlob = null;     // blob criptografado lido do repo
-let baseUpdatedAt = null;  // updatedAt da versão do GitHub que serviu de base para as edições
+let remoteBlob = null;
+let baseUpdatedAt = null;
 let currentCat = lsGet(LS.tab) || 'betas';
 let lastCopied = (() => { try { return JSON.parse(lsGet(LS.last)) || {}; } catch { return {}; } })();
 
+let filter = 'all';
+let dayFilter = null;
+let shown = [];
+
 const $ = (s) => document.querySelector(s);
 
-// ===== Utilidades =====
 function lsGet(k) { try { return localStorage.getItem(k); } catch { return null; } }
 function lsSet(k, v) { try { localStorage.setItem(k, v); } catch {} }
 function lsDel(k) { try { localStorage.removeItem(k); } catch {} }
@@ -55,17 +69,26 @@ function esc(s) {
 }
 function uid() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); }
 function cleanDiscord(v) {
-  // aceita "<@123>", "<@!123>" ou só o número
   const digits = String(v).match(/\d{5,}/);
   return digits ? digits[0] : String(v).trim();
 }
 
-function toast(msg) {
+function toast(msg, actions = []) {
   const t = $('#toast');
-  t.textContent = msg;
+  t.textContent = '';
+  const text = document.createElement('span');
+  text.textContent = msg;
+  t.append(text);
+  for (const a of actions) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = a.label;
+    b.addEventListener('click', () => { t.hidden = true; a.onClick(); });
+    t.append(b);
+  }
   t.hidden = false;
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => { t.hidden = true; }, 2200);
+  toast._t = setTimeout(() => { t.hidden = true; }, actions.length ? 7000 : 2400);
 }
 
 async function copyText(text) {
@@ -81,18 +104,15 @@ async function copyText(text) {
   }
 }
 
-// ===== Criptografia (PBKDF2 + AES-GCM) =====
-// Os dados são cifrados com uma chave aleatória (DEK). Cada senha tem um "slot" que guarda
-// essa chave cifrada com a senha — assim mais de uma pessoa abre o mesmo painel.
 const te = new TextEncoder();
 const td = new TextDecoder();
 const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
 const unb64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const rand = (n) => crypto.getRandomValues(new Uint8Array(n));
 
-let dekRaw = null;   // chave dos dados (32 bytes)
-let slots = [];      // [{ id, label, iter, salt, iv, key }]
-let mySlotId = null; // slot da senha usada para entrar
+let dekRaw = null;
+let slots = [];
+let mySlotId = null;
 
 async function pwKey(pw, salt, iter) {
   const base = await crypto.subtle.importKey('raw', te.encode(pw), 'PBKDF2', false, ['deriveKey']);
@@ -115,10 +135,8 @@ async function encryptData(obj) {
   return { v: 2, slots, iv: b64(iv), data: b64(ct) };
 }
 
-// Abre um blob com a senha → { data, dek, slots, slotId }. Lança OperationError se nenhuma senha bater.
 async function openBlob(blob, pw) {
   if (blob.v !== 2) {
-    // formato antigo: uma senha só, sem slots
     const key = await pwKey(pw, unb64(blob.salt), blob.iter);
     const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(blob.iv) }, key, unb64(blob.data));
     return { data: JSON.parse(td.decode(pt)), dek: null, slots: null, slotId: null };
@@ -135,7 +153,6 @@ async function openBlob(blob, pw) {
   throw new DOMException('Senha incorreta', 'OperationError');
 }
 
-// ===== GitHub =====
 function ghHeaders() {
   return {
     Accept: 'application/vnd.github+json',
@@ -154,7 +171,6 @@ async function ghGetFile() {
 }
 
 async function loadRemote() {
-  // Com token lê direto pela API (sem atraso do Pages); senão lê o arquivo publicado.
   if (lsGet(LS.token)) {
     try { const f = await ghGetFile(); if (f) return f.blob; } catch {}
   }
@@ -163,15 +179,14 @@ async function loadRemote() {
   return r.json();
 }
 
-// ===== Salvamento automático =====
-const AUTOSAVE_MS = 10000;  // salva no GitHub 10 s depois da última alteração
+const AUTOSAVE_MS = 10000;
 let autoTimer = null;
 let saving = false;
 
 function scheduleAutoSave() {
   clearTimeout(autoTimer);
   autoTimer = null;
-  if (!lsGet(LS.token)) return; // sem token neste navegador: fica só local
+  if (!lsGet(LS.token)) return;
   autoTimer = setTimeout(() => { autoTimer = null; saveToGitHub({ auto: true }); }, AUTOSAVE_MS);
   renderSync();
 }
@@ -195,7 +210,6 @@ async function saveToGitHub({ force = false, auto = false } = {}) {
       try { remote = await openBlob(current.blob, password); } catch {
         throw new Error('sua senha não abre mais a versão do GitHub (foi removida ou trocada).');
       }
-      // Outra pessoa salvou depois que você abriu o painel?
       if (remote.data.updatedAt > baseUpdatedAt && remote.data.updatedAt !== state.updatedAt) {
         openConflict(remote, current.blob);
         return;
@@ -215,14 +229,14 @@ async function saveToGitHub({ force = false, auto = false } = {}) {
     if (!r.ok) throw new Error(`GitHub respondeu ${r.status}`);
     remoteBlob = blob;
     baseUpdatedAt = savedAt;
-    if (state.updatedAt === savedAt) lsDel(LS.dirty); // mexeu durante o envio? continua pendente
+    if (state.updatedAt === savedAt) lsDel(LS.dirty);
     if (!auto) toast('Salvo no GitHub ✓');
   } catch (e) {
     toast((auto ? 'Erro no salvamento automático: ' : 'Erro ao salvar: ') + e.message);
   } finally {
     saving = false;
     btn.disabled = false;
-    btn.querySelector('span').textContent = 'Salvar no GitHub';
+    btn.querySelector('span').textContent = 'Salvar';
     if (lsGet(LS.dirty) && state.updatedAt !== savedAt) scheduleAutoSave();
     renderSync();
   }
@@ -250,7 +264,6 @@ function openConflict(remote, blob) {
   ]);
 }
 
-// ===== Persistência local =====
 async function commit() {
   state.updatedAt = new Date().toISOString();
   const me = slots.find((x) => x.id === mySlotId);
@@ -265,7 +278,6 @@ function applyOpened(o) {
   state = o.data;
   if (o.dek) {
     dekRaw = o.dek;
-    // Senhas antigas sem papel: a primeira (a original) é a principal
     slots = o.slots.map((x, i) => (x.role ? x : { ...x, role: i === 0 ? 'admin' : 'member' }));
     mySlotId = o.slotId;
   }
@@ -274,23 +286,20 @@ function applyOpened(o) {
 function mySlot() { return slots.find((x) => x.id === mySlotId); }
 function isAdmin() { const me = mySlot(); return Boolean(me && me.role === 'admin'); }
 
-// ===== Desbloqueio =====
 async function unlock(pw, remember) {
   if (!remoteBlob) remoteBlob = await loadRemote();
-  const remote = await openBlob(remoteBlob, pw); // lança erro se a senha estiver errada
+  const remote = await openBlob(remoteBlob, pw);
 
   let local = null;
   const raw = lsGet(LS.local);
   if (raw) { try { local = await openBlob(JSON.parse(raw), pw); } catch {} }
 
-  // Usa a versão mais nova entre o repo e a cópia local
   const useLocal = local && local.data.updatedAt > remote.data.updatedAt;
   applyOpened(useLocal ? local : remote);
   baseUpdatedAt = remote.data.updatedAt;
   password = pw;
 
   if (!dekRaw) {
-    // Dados no formato antigo (uma senha só): converte para o formato com várias senhas
     dekRaw = rand(32);
     const sl = await makeSlot('Principal', pw, uid(), 'admin');
     slots = [sl];
@@ -325,20 +334,19 @@ $('#lockForm').addEventListener('submit', async (e) => {
   }
 });
 
-// ===== Renderização =====
-// Plataformas do membro (aceita o formato antigo com uma só em m.platform)
 function platsOf(m) {
   const list = Array.isArray(m.platforms) ? m.platforms : (m.platform ? [m.platform] : []);
   const valid = list.filter((k) => PLATFORMS[k]);
-  // Quem é da aba Similar e não tem plataforma marcada ganha a tag Similar
   if (!valid.length && m.cat === 'similar' && !Array.isArray(m.platforms)) return ['similar'];
   return valid;
 }
 
+const icon = (name) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+
 function platTag(key) {
   const p = PLATFORMS[key];
   if (!p) return '<span class="ptag none">Sem plataforma</span>';
-  return `<span class="ptag ${key}">${p.icon ? `<span class="pico">${p.icon}</span>` : ''}${p.label}</span>`;
+  return `<span class="ptag ${key}">${icon(key)}${p.label}</span>`;
 }
 
 function initials(name) {
@@ -347,7 +355,6 @@ function initials(name) {
   return (parts[0][0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
 }
 
-// Entregas do membro em ordem (aceita o formato antigo, por mês: delivered["2026-10"])
 function deliveries(m) {
   const list = Array.isArray(m.history) ? m.history : Object.values(m.delivered || {});
   return [...list].sort();
@@ -358,30 +365,26 @@ function setDeliveries(m, list) {
 }
 function lastDelivery(m) { const h = deliveries(m); return h.length ? h[h.length - 1] : null; }
 function dayStart(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; }
-// Ciclos marcados como "não trabalhou" depois da última entrega (uma entrega zera a contagem)
+function addDays(d, n) { const x = new Date(d); x.setDate(x.getDate() + n); return x; }
 function absences(m) {
   const last = lastDelivery(m);
   return [...(m.absences || [])].sort().filter((d) => !last || d > last);
 }
-// Próxima avaliação: 30 dias depois da última entrega ou do último "não trabalhou"
 function nextDue(m) {
   const abs = absences(m);
   const last = abs.length ? abs[abs.length - 1] : lastDelivery(m);
-  if (!last) return null;
-  const d = dayStart(last);
-  d.setDate(d.getDate() + CYCLE_DAYS);
-  return d;
+  return last ? addDays(dayStart(last), CYCLE_DAYS) : null;
 }
 function daysLeft(m) {
   const n = nextDue(m);
   return n ? Math.round((n - dayStart(new Date())) / 86400000) : null;
 }
 function fmtDay(d) { return new Date(d).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }); }
+function fmtTime(d) { return new Date(d).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }); }
 function isActive(m) { const d = daysLeft(m); return d !== null && d > 0; }
 function isDone(m) { return isActive(m) && !absences(m).length; }
-function isAbsent(m) { return isActive(m) && absences(m).length > 0; } // já avaliado neste ciclo, sem VIP
+function isAbsent(m) { return isActive(m) && absences(m).length > 0; }
 function isPending(m) { return !isActive(m); }
-// Dias parado: desde a última entrega ou, para quem nunca recebeu, desde o primeiro "não trabalhou"
 function idleSince(m) { return lastDelivery(m) || absences(m)[0] || null; }
 function idleDays(m) {
   const since = idleSince(m);
@@ -391,111 +394,175 @@ function shouldRemove(m) {
   return !isDone(m) && (absences(m).length >= IDLE_CYCLES || idleDays(m) >= IDLE_DAYS);
 }
 function isSoon(m) { return isDone(m) && daysLeft(m) <= SOON_DAYS; }
+function plural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
+
+const FILTERS = {
+  all: { label: 'Todos', test: () => true },
+  pending: { label: 'Pendentes', test: isPending },
+  soon: { label: `Vencem em ${SOON_DAYS} dias`, test: isSoon },
+  done: { label: 'Em dia', test: isDone },
+  absent: { label: 'Não trabalhou', test: (m) => absences(m).length > 0 },
+  remove: { label: 'A retirar', test: shouldRemove },
+};
 
 function renderSync() {
   const el = $('#syncState');
-  if (saving) {
-    el.textContent = '↻ Salvando no GitHub…';
-    el.className = 'sync dirty';
-  } else if (lsGet(LS.dirty) && autoTimer) {
-    el.textContent = '● Salvando automaticamente…';
-    el.className = 'sync dirty';
-  } else if (lsGet(LS.dirty)) {
-    el.textContent = '● Não salvo no GitHub';
-    el.className = 'sync dirty';
-  } else {
-    el.textContent = '✓ Sincronizado';
-    el.className = 'sync';
+  let text = 'Sincronizado';
+  if (saving) text = 'Salvando no GitHub…';
+  else if (lsGet(LS.dirty) && autoTimer) text = 'Salvando em instantes…';
+  else if (lsGet(LS.dirty)) text = 'Não salvo no GitHub';
+  el.textContent = text;
+  el.classList.toggle('dirty', saving || Boolean(lsGet(LS.dirty)));
+}
+
+function renderHero(inTab) {
+  const today = dayStart(new Date());
+  const pending = inTab.filter(isPending).length;
+  const done = inTab.filter(isDone).length;
+  $('#headline').textContent = pending
+    ? `${plural(pending, 'membro', 'membros')} para resolver`
+    : (inTab.length ? 'Tudo resolvido por aqui' : 'Nenhum membro ainda');
+  $('#today').textContent = `${today.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' })} · ${done} de ${inTab.length} em dia`;
+
+  const byDay = {};
+  for (const m of inTab) {
+    const left = daysLeft(m);
+    if (left !== null && left >= 0 && left <= CYCLE_DAYS) byDay[left] = (byDay[left] || 0) + 1;
   }
+  $('#agenda').innerHTML = Array.from({ length: CYCLE_DAYS + 1 }, (_, i) => {
+    const d = addDays(today, i);
+    const n = byDay[i] || 0;
+    const week = i === 0 ? 'hoje' : d.toLocaleDateString('pt-BR', { weekday: 'short' }).slice(0, 3);
+    return `<button type="button" class="day ${n ? 'has' : ''}" data-day="${i}" aria-pressed="${dayFilter === i}" ${n ? '' : 'disabled'}
+      aria-label="${fmtDay(d)}: ${n ? plural(n, 'membro vence', 'membros vencem') : 'ninguém vence'}">
+      <small>${week}</small><b>${d.getDate()}</b><i>${n || ''}</i></button>`;
+  }).join('');
 }
 
 function render() {
-  const today = new Date().toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
-  $('#monthLabel').textContent = today;
-  document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.dataset.cat === currentCat));
-
+  document.querySelectorAll('.tab').forEach((t) => {
+    t.classList.toggle('active', t.dataset.cat === currentCat);
+    t.setAttribute('aria-pressed', t.dataset.cat === currentCat);
+  });
   for (const cat of Object.keys(CATS)) {
     const ms = state.members.filter((m) => m.cat === cat);
     $(`#count-${cat}`).textContent = `${ms.filter(isDone).length}/${ms.length}`;
   }
 
   const inTab = state.members.filter((m) => m.cat === currentCat);
-  const doneCount = inTab.filter(isDone).length;
-  const pct = inTab.length ? Math.round((doneCount / inTab.length) * 100) : 0;
-  $('#statDone').textContent = doneCount;
-  $('#statPending').textContent = inTab.filter(isPending).length;
-  $('#statRemove').textContent = inTab.filter(shouldRemove).length;
-  $('#statSoon').textContent = inTab.filter(isSoon).length;
-  $('#statPct').textContent = `${pct}%`;
-  $('#statBar').style.width = `${pct}%`;
+  if (dayFilter !== null && !inTab.some((m) => daysLeft(m) === dayFilter)) dayFilter = null;
+  renderHero(inTab);
+
+  $('#chips').innerHTML = Object.entries(FILTERS).map(([k, f]) => {
+    const n = inTab.filter(f.test).length;
+    return `<button type="button" class="chip ${k}" data-filter="${k}" aria-pressed="${dayFilter === null && filter === k}">${f.label} <b>${n}</b></button>`;
+  }).join('');
 
   const q = $('#search').value.trim().toLowerCase();
-  const filter = $('#filter').value;
   const plat = $('#platFilter').value;
-  const items = state.members.filter((m) => {
-    if (m.cat !== currentCat) return false;
+  const sort = $('#sort').value;
+  shown = inTab.filter((m) => {
     if (q && !`${m.name || ''} ${m.discord} ${m.email} ${m.note || ''}`.toLowerCase().includes(q)) return false;
-    if (filter === 'pending' && !isPending(m)) return false;
-    if (filter === 'absent' && !absences(m).length) return false;
-    if (filter === 'remove' && !shouldRemove(m)) return false;
-    if (filter === 'done' && !isDone(m)) return false;
-    if (filter === 'soon' && !isSoon(m)) return false;
-    if (plat === 'none' && platsOf(m).length) return false;
-    if (plat !== 'all' && plat !== 'none' && !platsOf(m).includes(plat)) return false;
-    return true;
+    if (dayFilter !== null ? daysLeft(m) !== dayFilter : !FILTERS[filter].test(m)) return false;
+    if (plat === 'none') return !platsOf(m).length;
+    return plat === 'all' || platsOf(m).includes(plat);
   });
+  if (sort === 'urgent') shown.sort((a, b) => (daysLeft(a) ?? 0) - (daysLeft(b) ?? 0));
+  if (sort === 'name') shown.sort((a, b) => (a.name || '~').localeCompare(b.name || '~', 'pt-BR'));
 
-  const copyIc = '<svg class="ic" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
-  $('#list').innerHTML = items.map((m, i) => {
-    const done = isDone(m);
-    const plats = platsOf(m);
-    const pkey = plats[0] || 'none';
-    const isLast = lastCopied.uid === m.uid;
-    const field = (lbl, val, kind) => `
-      <div class="field f-${kind} ${isLast && lastCopied.kind === kind ? 'last-field' : ''}">
-        <div class="field-text">
-          <span class="lbl">${lbl}</span>
-          <span class="val ${val ? '' : 'empty'}" title="${esc(val)}">${val ? esc(val) : 'vazio'}</span>
-        </div>
-        ${val ? `<button class="btn small copy" data-act="copy" data-kind="${kind}" data-uid="${m.uid}"${kind === 'id' ? ' title="Copia como &lt;@id&gt;"' : ''}>${copyIc}Copiar</button>` : ''}
-      </div>`;
-    return `
-      <li class="item p-${pkey} ${done ? 'done' : ''} ${isSoon(m) ? 'soon' : ''} ${shouldRemove(m) ? 'idle-item' : ''} ${isLast ? 'last' : ''}" data-uid="${m.uid}" style="animation-delay:${Math.min(i, 15) * 25}ms">
-        <div class="who">
-          <div class="avatar">${esc(initials(m.name))}</div>
-          <div class="who-text">
-            <div class="name ${m.name ? '' : 'empty'}" title="${esc(m.name)}">${m.name ? esc(m.name) : 'sem nome'}</div>
-            <div class="tags">${plats.length ? plats.map(platTag).join('') : platTag('')}<span class="last-badge">Último copiado</span></div>
-          </div>
-        </div>
-        ${field('Discord', m.discord, 'id')}
-        ${field('E-mail', m.email, 'email')}
-        <div class="side">
-          <div class="status">
-            ${statusHtml(m)}
-          </div>
-          <div class="nextcol">
-            ${nextHtml(m)}
-          </div>
-          ${done
-            ? `<button class="btn small ghost" data-act="toggle" data-uid="${m.uid}" title="Voltar para pendente">Desfazer</button>`
-            : `<div class="choice">
-                <button class="btn small ok" data-act="toggle" data-uid="${m.uid}">✓ Marcar entregue</button>
-                ${isAbsent(m)
-                  ? `<button class="btn small ghost" data-act="undo-absent" data-uid="${m.uid}">Desfazer falta</button>`
-                  : `<button class="btn small absent" data-act="absent" data-uid="${m.uid}" title="Não recebe o VIP neste ciclo">✕ Não trabalhou</button>`}
-              </div>`}
-          <button class="btn small" data-act="edit" data-uid="${m.uid}">Editar</button>
-        </div>
-        ${idleHtml(m)}
-        ${m.note ? `<div class="note">${esc(m.note)}</div>` : ''}
-      </li>`;
-  }).join('');
-  $('#empty').hidden = items.length > 0;
+  $('#list').innerHTML = shown.map(cardHtml).join('');
+  $('#empty').hidden = shown.length > 0;
+  const mentions = shown.filter((m) => m.discord).length;
+  $('#mentions').hidden = !mentions;
+  $('#mentions b').textContent = mentions;
   renderSync();
 }
 
-// ===== Modal =====
+function cardState(m) {
+  if (shouldRemove(m)) return 'remove';
+  if (isAbsent(m)) return 'absent';
+  if (isSoon(m)) return 'soon';
+  return isDone(m) ? 'ok' : 'pending';
+}
+
+function fieldHtml(m, label, val, kind) {
+  const on = lastCopied.uid === m.uid && lastCopied.kind === kind ? 'last-field' : '';
+  const text = `<span class="field-text"><small>${label}</small><span class="val">${val ? esc(val) : 'vazio'}</span></span>`;
+  if (!val) return `<div class="field empty">${text}</div>`;
+  return `<button type="button" class="field f-${kind} ${on}" data-act="copy" data-kind="${kind}" data-uid="${m.uid}" title="${esc(val)}">
+    ${text}<span class="cp">${icon('copy')}<span>Copiar</span></span></button>`;
+}
+
+function cardHtml(m) {
+  const plats = platsOf(m);
+  const btn = (act, cls, html, title = '') =>
+    `<button type="button" class="btn ${cls}" data-act="${act}" data-uid="${m.uid}" ${title ? `title="${title}" aria-label="${title}"` : ''}>${html}</button>`;
+  const actions = isDone(m)
+    ? btn('undo', 'quiet', 'Desfazer entrega')
+    : `<div class="split">${btn('deliver', 'ok', `${icon('check')}Marcar entregue`)}${btn('date', 'ok', icon('calendar'), 'Entreguei em outro dia')}</div>
+       ${isAbsent(m) ? btn('undo-absent', 'quiet', 'Desfazer falta') : btn('absent', '', 'Não trabalhou')}`;
+  return `
+    <li class="item p-${plats[0] || 'none'} st-${cardState(m)} ${lastCopied.uid === m.uid ? 'last' : ''}" data-uid="${m.uid}">
+      <div class="body">
+        <div class="who">
+          <div class="avatar">${esc(initials(m.name))}</div>
+          <div class="who-text">
+            <div class="name ${m.name ? '' : 'empty'}">${m.name ? esc(m.name) : 'sem nome'}</div>
+            <div class="tags">${plats.length ? plats.map(platTag).join('') : platTag('')}<span class="last-badge">Último copiado</span></div>
+          </div>
+          ${btn('edit', 'quiet edit', `${icon('pencil')}<span>Editar</span>`)}
+        </div>
+        <div class="fields">${fieldHtml(m, 'Discord', m.discord, 'id')}${fieldHtml(m, 'E-mail', m.email, 'email')}</div>
+        <div class="acts">${actions}</div>
+        ${idleHtml(m)}
+        ${m.note ? `<p class="note">${esc(m.note)}</p>` : ''}
+      </div>
+      <div class="stub">
+        <button type="button" class="col" data-act="date" data-uid="${m.uid}" title="${isDone(m) ? 'Mudar a data da entrega' : 'Registrar entrega em outro dia'}">${statusHtml(m)}</button>
+        <div class="col">${nextHtml(m)}</div>
+        ${meterHtml(m)}
+      </div>
+    </li>`;
+}
+
+function statusHtml(m) {
+  const last = lastDelivery(m);
+  const col = (label, main, small) => `<small>${label}${icon('pencil')}</small><strong>${main}</strong><span>${small}</span>`;
+  if (isDone(m)) return col('Entregue', fmtDay(last), `às ${fmtTime(last)}`);
+  if (isAbsent(m)) return col('Não trabalhou', fmtDay(absences(m).pop()), last ? `último VIP ${fmtDay(last)}` : 'nunca recebeu');
+  return col('Pendente', last ? fmtDay(last) : '—', last ? 'última entrega' : 'nunca recebeu');
+}
+
+function nextHtml(m) {
+  const left = daysLeft(m);
+  if (left === null) return '<small>Próxima</small><strong>—</strong><span>sem data</span>';
+  const date = `<strong>${fmtDay(nextDue(m))}</strong>`;
+  if (left <= 0) return `<small>Venceu em</small>${date}<span>${left === 0 ? 'hoje' : `há ${plural(-left, 'dia', 'dias')}`}</span>`;
+  return `<small>${isAbsent(m) ? 'Reavaliar' : 'Próxima'}</small>${date}<span>${left === 1 ? 'amanhã' : `faltam ${left} dias`}</span>`;
+}
+
+function meterHtml(m) {
+  const left = daysLeft(m);
+  const pct = left === null ? 0 : Math.min(100, Math.max(0, Math.round(((CYCLE_DAYS - left) / CYCLE_DAYS) * 100)));
+  return `<div class="meter" aria-hidden="true"><i style="width:${pct}%"></i></div>`;
+}
+
+function idleHtml(m) {
+  const n = absences(m).length;
+  const remove = shouldRemove(m);
+  if (isDone(m) || (!n && !remove)) return '';
+  const days = idleDays(m);
+  const parts = [];
+  if (days > 0) parts.push(`<b>${n ? 'Sem trabalhar' : 'Sem receber VIP'} há ${plural(days, 'dia', 'dias')}</b> (desde ${fmtDay(idleSince(m))})`);
+  if (n) parts.push(`não trabalhou em ${plural(n, 'ciclo', 'ciclos seguidos')}`);
+  if (remove) parts.push('sugestão: retirar da equipe');
+  return `
+    <div class="idle ${remove ? 'remove' : ''}">
+      <span>${parts.join(' · ')}</span>
+      ${remove ? `<button type="button" class="btn danger" data-act="remove" data-uid="${m.uid}">Retirar da equipe</button>` : ''}
+    </div>`;
+}
+
 function openModal(title, bodyHtml, actions) {
   $('#modalTitle').textContent = title;
   $('#modalBody').innerHTML = bodyHtml;
@@ -507,139 +574,153 @@ function openModal(title, bodyHtml, actions) {
     b.className = 'btn ' + (a.cls || '');
     b.textContent = a.label;
     b.addEventListener('click', async () => {
-      if (a.onClick && (await a.onClick()) === false) return; // false mantém o modal aberto
+      if (a.onClick && (await a.onClick()) === false) return;
       $('#modal').close();
     });
     box.appendChild(b);
   }
-  $('#modal').showModal();
-  const first = $('#modalBody input:not([type=checkbox])');
-  if (first) first.focus();
+  if (!$('#modal').open) $('#modal').showModal();
+  $('#modalBody').scrollTop = 0;
+  $('#modalTitle').focus();
+  const first = $('#modalBody input:not([type=checkbox]):not([type=datetime-local])');
+  if (first && matchMedia('(hover: hover)').matches) first.focus();
 }
 
-// Destaca o último membro copiado (sem redesenhar a lista)
 function markLastCopied(memberUid, kind) {
-  kind = kind === 'email' ? 'email' : 'id';
   lastCopied = { uid: memberUid, kind };
   lsSet(LS.last, JSON.stringify(lastCopied));
   document.querySelectorAll('.item.last').forEach((el) => el.classList.remove('last'));
   document.querySelectorAll('.field.last-field').forEach((el) => el.classList.remove('last-field'));
   const li = document.querySelector(`.item[data-uid="${memberUid}"]`);
   if (!li) return;
+  void li.offsetWidth;
   li.classList.add('last');
   li.querySelector(`.f-${kind}`)?.classList.add('last-field');
-  // reinicia a animação de pulso
-  li.style.animation = 'none';
-  void li.offsetWidth;
-  li.style.animation = '';
 }
 
-// Copiar
 async function onCopy(m, kind, btn) {
   const text = kind === 'email' ? m.email : `<@${m.discord}>`;
   await copyText(text);
   toast(`Copiado: ${text}`);
   markLastCopied(m.uid, kind);
-  if (btn) {
-    const html = btn.innerHTML;
-    btn.classList.add('copied');
-    btn.textContent = '✓ Copiado';
-    setTimeout(() => { btn.classList.remove('copied'); btn.innerHTML = html; }, 1400);
-  }
+  const label = btn.querySelector('.cp span');
+  btn.classList.add('copied');
+  label.textContent = 'Copiado';
+  setTimeout(() => { btn.classList.remove('copied'); label.textContent = 'Copiar'; }, 1400);
 }
 
-// Coluna 1: situação + quando foi entregue
-function statusHtml(m) {
-  const last = lastDelivery(m);
-  if (isDone(m)) {
-    return `
-      <span class="pill done">Entregue</span>
-      <span class="when">${fmtDate(last)}</span>`;
-  }
-  if (isAbsent(m)) {
-    return `
-      <span class="pill absent">Não trabalhou</span>
-      <span class="when">${fmtDate(absences(m).pop())}</span>`;
-  }
-  return `
-      <span class="pill pending">Pendente</span>
-      <span class="when">${last ? `última: ${fmtDate(last)}` : 'nunca recebeu'}</span>`;
+async function copyMentions() {
+  const ids = shown.filter((m) => m.discord).map((m) => `<@${m.discord}>`);
+  await copyText(ids.join(' '));
+  toast(`${plural(ids.length, 'menção copiada', 'menções copiadas')}`);
 }
 
-// Coluna 2: próxima entrega (30 dias depois da última)
-function nextHtml(m) {
-  const left = daysLeft(m);
-  if (left === null) return '<span class="eyebrow">Próxima</span><strong class="nx-date muted">—</strong>';
-  if (left <= 0) {
-    return `
-      <span class="eyebrow">Venceu em</span>
-      <strong class="nx-date late">${fmtDay(nextDue(m))}</strong>
-      <span class="nx-left late">${left === 0 ? 'hoje' : `há ${-left} ${-left === 1 ? 'dia' : 'dias'}`}</span>`;
-  }
-  const cls = left <= SOON_DAYS ? 'soon' : '';
-  return `
-      <span class="eyebrow">${isAbsent(m) ? 'Reavaliar' : 'Próxima'}</span>
-      <strong class="nx-date ${isAbsent(m) ? 'muted' : cls}">${fmtDay(nextDue(m))}</strong>
-      <span class="nx-left ${cls}">${left === 1 ? (isAbsent(m) ? 'amanhã' : 'vence amanhã') : `faltam ${left} dias`}</span>`;
+async function change(text, fn, extra = []) {
+  const before = JSON.stringify(state.members);
+  await fn();
+  await commit();
+  toast(text, [...extra, {
+    label: 'Desfazer', onClick: async () => {
+      state.members = JSON.parse(before);
+      await commit();
+      toast('Alteração desfeita');
+    },
+  }]);
 }
 
-// Aviso de quem está parado, com a sugestão de retirar
-function idleHtml(m) {
-  const n = absences(m).length;
-  const remove = shouldRemove(m);
-  if (isDone(m) || (!n && !remove)) return '';
-  const days = idleDays(m);
-  const parts = [];
-  if (days > 0) {
-    const what = n ? 'Sem trabalhar' : 'Sem receber VIP';
-    parts.push(`<b>${what} há ${days} ${days === 1 ? 'dia' : 'dias'}</b> (desde ${fmtDay(idleSince(m))})`);
-  }
-  if (n) parts.push(`não trabalhou em ${n} ${n === 1 ? 'ciclo' : 'ciclos seguidos'}`);
-  if (remove) parts.push('sugestão: retirar da equipe');
-  return `
-        <div class="idle ${remove ? 'remove' : ''}">
-          <span>${remove ? '⚠ ' : ''}${parts.join(' · ')}</span>
-          ${remove ? `<button class="btn small danger" data-act="remove" data-uid="${m.uid}">Retirar da equipe</button>` : ''}
-        </div>`;
+const who = (m) => m.name || m.email || m.discord;
+
+function markDelivered(m) {
+  return change(`VIP de ${who(m)} entregue agora`, () => setDeliveries(m, [...deliveries(m), new Date().toISOString()]),
+    [{ label: 'Mudar data', onClick: () => openDeliveryDate(m) }]);
 }
 
-async function setAbsent(m, on) {
+function undoDelivery(m) {
+  const h = deliveries(m);
+  const gone = h.pop();
+  return change(`Entrega de ${fmtDate(gone)} apagada`, () => setDeliveries(m, h));
+}
+
+function setAbsent(m, on) {
   const list = [...(m.absences || [])].sort();
   if (on) list.push(new Date().toISOString());
   else list.pop();
-  m.absences = list;
-  await commit();
+  return change(on ? `${who(m)}: não trabalhou neste ciclo` : 'Falta apagada', () => { m.absences = list; });
 }
 
 function onRemove(m) {
   openModal('Retirar da equipe?', `
-    <p>Retirar <b>${esc(m.name || m.email || m.discord)}</b> da aba <b>${CATS[m.cat]}</b>?</p>
+    <p>Retirar <b>${esc(who(m))}</b> da aba <b>${CATS[m.cat]}</b>?</p>
     <p class="muted">O cadastro e o histórico de entregas são apagados do painel.</p>`, [
     { label: 'Cancelar' },
     {
-      label: 'Retirar', cls: 'danger', onClick: async () => {
+      label: 'Retirar', cls: 'danger', onClick: () => change(`${who(m)} saiu da equipe`, () => {
         state.members = state.members.filter((x) => x.uid !== m.uid);
-        await commit();
-        toast('Membro retirado da equipe');
-      },
+      }),
     },
   ]);
 }
 
-async function setDelivered(m, on) {
-  const h = deliveries(m);
-  if (on) h.push(new Date().toISOString());
-  else h.pop();
-  setDeliveries(m, h);
-  await commit();
+function parseWhen(value) {
+  const d = new Date(value);
+  if (!value || Number.isNaN(d.getTime())) { toast('Escolha a data e a hora'); return null; }
+  if (d.getTime() > Date.now() + 60000) { toast('Essa data ainda não chegou'); return null; }
+  return d.toISOString();
 }
 
-function onToggle(m) {
-  if (!isDone(m)) { setDelivered(m, true); return; }
-  openModal('Desfazer entrega?', `<p>Apagar a entrega de <b>${esc(fmtDate(lastDelivery(m)))}</b>? O membro volta para o estado anterior.</p>`, [
+function openDeliveryDate(m) {
+  const editing = isDone(m);
+  const current = editing ? lastDelivery(m) : new Date().toISOString();
+  const quick = [['Agora', 0], ['Ontem', 1], ['Anteontem', 2], ['Há 1 semana', 7]];
+  openModal(editing ? 'Mudar a data da entrega' : 'Quando foi entregue?', `
+    <p class="muted">${esc(who(m))}. O VIP vale ${CYCLE_DAYS} dias a partir dessa data.</p>
+    <div class="quick">${quick.map(([l, n]) => `<button type="button" class="btn" data-ago="${n}">${l}</button>`).join('')}</div>
+    <label>Dia e hora <input id="fWhen" type="datetime-local" value="${toLocalInput(current)}" max="${toLocalInput(new Date().toISOString())}"></label>
+    <p id="fWhenNext" class="result"></p>`, [
     { label: 'Cancelar' },
-    { label: 'Desmarcar', cls: 'danger', onClick: () => setDelivered(m, false) },
+    {
+      label: editing ? 'Salvar data' : 'Marcar entregue', cls: 'primary', onClick: async () => {
+        const iso = parseWhen($('#fWhen').value);
+        if (!iso) return false;
+        const h = deliveries(m);
+        if (editing) h.pop();
+        if (h.some((x) => fmtDate(x) === fmtDate(iso))) { toast('Já existe uma entrega nessa data e hora'); return false; }
+        await change(`Entrega registrada em ${fmtDate(iso)}`, () => setDeliveries(m, [...h, iso]));
+      },
+    },
   ]);
+  const preview = () => {
+    const v = $('#fWhen').value;
+    $('#fWhenNext').textContent = v ? `Próxima entrega: ${fmtDay(addDays(new Date(v), CYCLE_DAYS))}` : '';
+  };
+  $('#fWhen').addEventListener('input', preview);
+  $('#modalBody').querySelectorAll('[data-ago]').forEach((b) => b.addEventListener('click', () => {
+    $('#fWhen').value = toLocalInput(addDays(new Date(), -Number(b.dataset.ago)).toISOString());
+    preview();
+  }));
+  preview();
+}
+
+function dateRow(iso) {
+  const v = toLocalInput(iso);
+  return `<div class="drow"><input type="datetime-local" aria-label="Data" value="${v}" data-was="${v}" data-iso="${iso}">
+    <button type="button" class="btn quiet" data-drop title="Apagar esta data" aria-label="Apagar esta data">${icon('trash')}</button></div>`;
+}
+
+function dateGroup(id, title, list, add) {
+  return `<div class="dates ${id}">
+    <div class="dates-head"><strong>${title}</strong><button type="button" class="btn" data-add="${id}">${add}</button></div>
+    <div id="${id}">${[...list].reverse().map(dateRow).join('')}</div></div>`;
+}
+
+function readDates(id) {
+  const out = [];
+  for (const el of document.querySelectorAll(`#${id} input`)) {
+    const iso = el.value && el.value === el.dataset.was ? el.dataset.iso : parseWhen(el.value);
+    if (!iso) { el.focus(); return null; }
+    out.push(iso);
+  }
+  return out.sort();
 }
 
 function openEdit(m) {
@@ -649,72 +730,58 @@ function openEdit(m) {
   const cur = m ? platsOf(m) : [];
   const platOpts = Object.entries(PLATFORMS).map(([k, v]) => `
     <label class="pchk ${k}"><input type="checkbox" name="fPlat" value="${k}" ${cur.includes(k) ? 'checked' : ''}>
-      <span>${v.icon ? `${v.icon} ` : ''}${v.label}</span></label>`).join('');
+      <span class="ptag ${k}">${icon(k)}${v.label}</span></label>`).join('');
   const actions = [];
   if (!isNew) {
     actions.push({
       label: 'Excluir', cls: 'danger left', onClick: async () => {
         if (!confirm('Excluir este membro?')) return false;
-        state.members = state.members.filter((x) => x.uid !== m.uid);
-        await commit();
-        toast('Membro excluído');
+        await change(`${who(m)} excluído do painel`, () => { state.members = state.members.filter((x) => x.uid !== m.uid); });
       },
     });
   }
   actions.push({ label: 'Cancelar' });
   actions.push({
     label: 'Salvar', cls: 'primary', onClick: async () => {
+      const cat = $('#fCat').value;
       const discord = cleanDiscord($('#fDiscord').value);
       const email = $('#fEmail').value.trim();
       if (!discord && !email) { toast('Preencha o ID ou o e-mail'); return false; }
-      const target = m || { uid: uid(), history: [] };
-      target.cat = $('#fCat').value;
-      target.name = $('#fName').value.trim();
-      target.discord = discord;
-      target.email = email;
-      target.note = $('#fNote').value.trim();
-      target.platforms = [...document.querySelectorAll('input[name="fPlat"]:checked')].map((x) => x.value);
-      delete target.platform;
-      // A data editada substitui a última entrega (ou cria uma, se não houver)
-      if ($('#fAbsClear')?.checked) target.absences = [];
-      const h = deliveries(target);
-      const prev = h.pop();
-      const del = $('#fDel').value;
-      if (del) h.push(new Date(del).toISOString());
-      else if (prev && $('#fDel').dataset.cleared !== '1') h.push(prev);
-      setDeliveries(target, h);
-      if (isNew) state.members.push(target);
-      await commit();
-      toast(isNew ? 'Membro adicionado' : 'Alterações salvas');
+      const twin = discord && state.members.find((x) => x !== m && x.cat === cat && x.discord === discord);
+      if (twin && !confirm(`${who(twin)} já usa esse ID em ${CATS[cat]}. Salvar mesmo assim?`)) return false;
+      const got = readDates('fHist');
+      const missed = got && readDates('fAbs');
+      if (!got || !missed) return false;
+      await change(isNew ? 'Membro adicionado' : 'Alterações salvas', () => {
+        const target = m || { uid: uid() };
+        target.cat = cat;
+        target.name = $('#fName').value.trim();
+        target.discord = discord;
+        target.email = email;
+        target.note = $('#fNote').value.trim();
+        target.platforms = [...document.querySelectorAll('input[name="fPlat"]:checked')].map((x) => x.value);
+        delete target.platform;
+        setDeliveries(target, got);
+        target.absences = missed;
+        if (isNew) state.members.push(target);
+      });
     },
   });
   openModal(isNew ? 'Adicionar membro' : 'Editar membro', `
+    <label>Nome <input id="fName" value="${esc(m ? m.name : '')}" placeholder="Nome ou apelido" autocomplete="off"></label>
+    <label>ID do Discord <input id="fDiscord" value="${esc(m ? m.discord : '')}" placeholder="123456789012345678 ou <@123…>" autocomplete="off"></label>
+    <label>E-mail ou usuário <input id="fEmail" value="${esc(m ? m.email : '')}" placeholder="email@exemplo.com" inputmode="email" autocapitalize="none" autocomplete="off"></label>
     <label>Categoria <select id="fCat">${opts}</select></label>
-    <div class="pgroup">
-      <span class="pgroup-lbl">Plataformas <small>(marque uma ou mais)</small></span>
-      <div class="pchks">${platOpts}</div>
-    </div>
-    <label>Nome <input id="fName" value="${esc(m ? m.name : '')}" placeholder="Nome ou apelido"></label>
-    <label>ID do Discord <input id="fDiscord" value="${esc(m ? m.discord : '')}" placeholder="123456789012345678 ou <@123…>"></label>
-    <label>E-mail / usuário <input id="fEmail" value="${esc(m ? m.email : '')}" placeholder="email@exemplo.com"></label>
-    <label>Observação (opcional) <input id="fNote" value="${esc(m ? m.note : '')}"></label>
-    <div class="del-box">
-      <label>Última entrega <small>(o VIP vale ${CYCLE_DAYS} dias a partir dela)</small>
-        <input id="fDel" type="datetime-local" value="${toLocalInput(m && lastDelivery(m))}">
-      </label>
-      ${m && deliveries(m).length > 1 ? `<p class="hist">Anteriores: ${deliveries(m).slice(0, -1).reverse().map(fmtDay).join(' · ')}</p>` : ''}
-      <div class="del-actions">
-        <button type="button" class="btn small" id="fDelNow">Agora</button>
-        <button type="button" class="btn small" id="fDelClear">Apagar última entrega</button>
-      </div>
-    </div>
-    ${m && absences(m).length ? `
-    <div class="abs-box">
-      <span>Não trabalhou em: <b>${absences(m).map(fmtDay).join(' · ')}</b></span>
-      <label class="check"><input id="fAbsClear" type="checkbox"> Apagar essas faltas</label>
-    </div>` : ''}`, actions);
-  $('#fDelNow').addEventListener('click', () => { $('#fDel').value = toLocalInput(new Date().toISOString()); $('#fDel').dataset.cleared = ''; });
-  $('#fDelClear').addEventListener('click', () => { $('#fDel').value = ''; $('#fDel').dataset.cleared = '1'; });
+    <div class="pgroup"><span>Plataformas (marque uma ou mais)</span><div class="pchks">${platOpts}</div></div>
+    ${dateGroup('fHist', 'VIP entregue em', m ? deliveries(m) : [], 'Adicionar entrega')}
+    ${dateGroup('fAbs', 'Não trabalhou em', m ? [...(m.absences || [])].sort() : [], 'Adicionar falta')}
+    <label>Observação <input id="fNote" value="${esc(m ? m.note : '')}" placeholder="Opcional"></label>`, actions);
+  $('#modalBody').querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => {
+    $(`#${b.dataset.add}`).insertAdjacentHTML('afterbegin', dateRow(new Date().toISOString()));
+  }));
+  $('#modalBody').querySelectorAll('.dates').forEach((box) => box.addEventListener('click', (e) => {
+    e.target.closest('[data-drop]')?.parentElement.remove();
+  }));
 }
 
 function openTokenModal(thenSave) {
@@ -847,14 +914,15 @@ function exportBackup() {
   URL.revokeObjectURL(a.href);
 }
 
-// ===== Eventos =====
 $('#list').addEventListener('click', (e) => {
   const b = e.target.closest('button[data-act]');
   if (!b) return;
   const m = state.members.find((x) => x.uid === b.dataset.uid);
   if (!m) return;
   if (b.dataset.act === 'copy') onCopy(m, b.dataset.kind, b);
-  if (b.dataset.act === 'toggle') onToggle(m);
+  if (b.dataset.act === 'deliver') markDelivered(m);
+  if (b.dataset.act === 'date') openDeliveryDate(m);
+  if (b.dataset.act === 'undo') undoDelivery(m);
   if (b.dataset.act === 'absent') setAbsent(m, true);
   if (b.dataset.act === 'undo-absent') setAbsent(m, false);
   if (b.dataset.act === 'remove') onRemove(m);
@@ -864,10 +932,31 @@ $('#list').addEventListener('click', (e) => {
 document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => {
   currentCat = t.dataset.cat;
   lsSet(LS.tab, currentCat);
+  dayFilter = null;
   render();
 }));
+$('#modalForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  $('#modalActions .primary')?.click();
+});
 $('#search').addEventListener('input', render);
-$('#filter').addEventListener('change', render);
+$('#chips').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-filter]');
+  if (!b) return;
+  filter = b.dataset.filter;
+  dayFilter = null;
+  render();
+});
+$('#agenda').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-day]');
+  if (!b) return;
+  const day = Number(b.dataset.day);
+  dayFilter = dayFilter === day ? null : day;
+  render();
+});
+$('#sort').value = lsGet(LS.sort) || 'list';
+$('#sort').addEventListener('change', () => { lsSet(LS.sort, $('#sort').value); render(); });
+$('#mentions').addEventListener('click', copyMentions);
 $('#platFilter').addEventListener('change', render);
 $('#addBtn').addEventListener('click', () => openEdit(null));
 $('#saveGh').addEventListener('click', () => saveToGitHub());
@@ -876,7 +965,6 @@ window.addEventListener('beforeunload', (e) => {
   if (state && lsGet(LS.dirty)) { e.preventDefault(); e.returnValue = ''; }
 });
 
-// Abre sozinho se a senha estiver lembrada
 (async () => {
   const saved = lsGet(LS.pw);
   if (!saved) return;
