@@ -52,6 +52,7 @@ const PERMS = {
   revert: ['Reverter alterações', 'Precisa também de Ver o Histórico'],
   backup: ['Restaurar backups', 'Precisa também de Ver o Histórico'],
   invite: ['Criar usuário e senha', 'Dar acesso a alguém, com cargo até o próprio nível'],
+  reset: ['Trocar senha de outra pessoa', 'Definir uma senha nova para quem está abaixo'],
   access: ['Mudar cargo e remover pessoas', 'Só de quem está abaixo, com cargo até o próprio nível'],
 };
 const BASIC = ['deliver', 'absent', 'add', 'edit', 'remove', 'report', 'save', 'export'];
@@ -59,7 +60,7 @@ const DEFAULT_PERMS = {
   moderador: BASIC,
   supervisor: [...BASIC, 'history'],
   gerente: [...BASIC, 'history', 'revert'],
-  adm: [...BASIC, 'history', 'revert', 'backup', 'invite', 'access'],
+  adm: [...BASIC, 'history', 'revert', 'backup', 'invite', 'reset', 'access'],
 };
 const CYCLE_DAYS = 30;
 const SOON_DAYS = 5;
@@ -255,12 +256,13 @@ async function saveToGitHub({ force = false, auto = false } = {}) {
       }
     }
     if (current && force) {
-      try {
-        const lost = await openBlob(current.blob, password);
-        adoptAccess(lost);
-        state.log = mergeLogs(lost.data.log, state.log);
-        addLog(`Sobrescreveu a versão de ${lost.data.updatedBy || 'outra pessoa'}`, diffMembers(lost.data.members, state.members));
-      } catch {}
+      let lost;
+      try { lost = await openBlob(current.blob, password); } catch {
+        throw new Error('sua senha não abre mais a versão do GitHub (foi removida ou trocada).');
+      }
+      adoptAccess(lost);
+      state.log = mergeLogs(lost.data.log, state.log);
+      addLog(`Sobrescreveu a versão de ${lost.data.updatedBy || 'outra pessoa'}`, diffMembers(lost.data.members, state.members));
     }
     const blob = await encryptData(state);
     const body = {
@@ -339,7 +341,7 @@ function isAdmin() { const me = mySlot(); return Boolean(me && me.role === 'admi
 function permsOf(role) {
   if (role === 'admin') return Object.fromEntries(Object.keys(PERMS).map((k) => [k, true]));
   const saved = state?.perms?.[role];
-  if (saved) return 'invite' in saved ? saved : { ...saved, invite: Boolean(saved.access) };
+  if (saved) return { invite: Boolean(saved.access), reset: Boolean(saved.access), ...saved };
   return Object.fromEntries((DEFAULT_PERMS[role] || []).map((k) => [k, true]));
 }
 function can(perm) { const me = mySlot(); return Boolean(me && permsOf(me.role)[perm]); }
@@ -1028,6 +1030,9 @@ function canManage(sl) {
   if (sl.id === mySlotId) return false;
   return isAdmin() || (can('access') && rank(sl.role) < rank(mySlot().role));
 }
+function canReset(sl) {
+  return sl.id !== mySlotId && can('reset') && (isAdmin() || rank(sl.role) < rank(mySlot().role));
+}
 function rolesICanGive() {
   return Object.keys(ROLES).filter((r) => rank(r) <= rank(mySlot().role));
 }
@@ -1055,9 +1060,15 @@ function adoptAccess(remote) {
   if (permsOf(role).access) {
     const bosses = remote.slots.filter((x) => rank(x.role) >= rank(role) && x.id !== mySlotId);
     slots = [...bosses, ...slots.filter((x) => x.id !== mySlotId && !bosses.some((b) => b.id === x.id) && rank(x.role) <= rank(role)), { ...local, role }];
-  } else if (permsOf(role).invite) {
-    const fresh = slots.filter((x) => !remote.slots.some((y) => y.id === x.id) && rank(x.role) <= rank(role));
-    slots = [...remote.slots.map((x) => (x.id === mySlotId ? { ...local, role } : x)), ...fresh];
+  } else if (permsOf(role).invite || permsOf(role).reset) {
+    const fresh = permsOf(role).invite ? slots.filter((x) => !remote.slots.some((y) => y.id === x.id) && rank(x.role) <= rank(role)) : [];
+    const before = slots;
+    slots = [...remote.slots.map((x) => {
+      if (x.id === mySlotId) return { ...local, role };
+      const own = before.find((y) => y.id === x.id);
+      const newer = permsOf(role).reset && rank(x.role) < rank(role) && (own?.pwAt || '') > (x.pwAt || '');
+      return newer ? { ...own, role: x.role, label: x.label } : x;
+    }), ...fresh];
   } else {
     slots = remote.slots.map((x) => (x.id === mySlotId ? { ...local, role } : x));
   }
@@ -1132,10 +1143,11 @@ function renderTeam() {
     const manage = canManage(sl);
     return `<li class="person r-${sl.role}"><div class="avatar">${esc(initials(sl.label))}</div>
       <div class="person-text"><strong>${esc(sl.label)}${sl.id === mySlotId ? ' <em>você</em>' : ''}</strong>${roleTag(sl.role)}</div>
-      ${manage ? `<select data-role="${esc(sl.id)}" aria-label="Cargo de ${esc(sl.label)}">${gives.map((r) =>
+      <div class="person-acts">${manage ? `<select data-role="${esc(sl.id)}" aria-label="Cargo de ${esc(sl.label)}">${gives.map((r) =>
         `<option value="${r}" ${sl.role === r ? 'selected' : ''}>${ROLES[r].label}</option>`).join('')}</select>
-      <button type="button" class="btn quiet" data-rename="${esc(sl.id)}">Renomear</button>
-      <button type="button" class="btn danger" data-kick="${esc(sl.id)}">Remover</button>` : ''}</li>`;
+      <button type="button" class="btn quiet" data-rename="${esc(sl.id)}">Renomear</button>` : ''}
+      ${canReset(sl) ? `<button type="button" class="btn" data-reset="${esc(sl.id)}">Trocar senha</button>` : ''}
+      ${manage ? `<button type="button" class="btn danger" data-kick="${esc(sl.id)}">Remover</button>` : ''}</div></li>`;
   }).join('');
 
   $('#perms').hidden = !isAdmin();
@@ -1182,6 +1194,28 @@ async function renamePerson(id) {
   if (!name) return;
   slots = slots.map((x) => (x.id === id ? { ...x, label: name } : x));
   await commit(`Acesso de ${sl.label} renomeado para ${name}`);
+}
+
+function openResetPw(id) {
+  const sl = slots.find((x) => x.id === id);
+  if (!sl || !canReset(sl)) return;
+  openModal(`Trocar a senha de ${sl.label}`, `
+    <p class="muted">A senha atual para de funcionar assim que a mudança for salva no GitHub. Combine a nova com a pessoa.</p>
+    <label>Nova senha <input id="fPw1" type="password" autocomplete="new-password"></label>
+    <label>Repita a nova senha <input id="fPw2" type="password" autocomplete="new-password"></label>`, [
+    { label: 'Cancelar' },
+    {
+      label: 'Trocar senha', cls: 'primary', onClick: async () => {
+        const now = slots.find((x) => x.id === id);
+        if (!now || !canReset(now)) { toast('Seu cargo não tem permissão para isso'); return false; }
+        if (!pwValid($('#fPw1').value, $('#fPw2').value)) return false;
+        const fresh = { ...await makeSlot(now.label, $('#fPw1').value, id, now.role), pwAt: new Date().toISOString() };
+        slots = slots.map((x) => (x.id === id ? fresh : x));
+        await commit(`Senha de ${now.label} trocada`);
+        toast(`Senha de ${now.label} trocada`);
+      },
+    },
+  ]);
 }
 
 async function kickPerson(id) {
@@ -1407,6 +1441,7 @@ $('#addPerson').addEventListener('click', openAddPerson);
 $('#teamList').addEventListener('click', (e) => {
   const b = e.target.closest('button');
   if (b?.dataset.rename) renamePerson(b.dataset.rename);
+  if (b?.dataset.reset) openResetPw(b.dataset.reset);
   if (b?.dataset.kick) kickPerson(b.dataset.kick);
 });
 $('#teamList').addEventListener('change', (e) => { if (e.target.dataset.role) setRole(e.target.dataset.role, e.target.value); });
