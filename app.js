@@ -51,14 +51,15 @@ const PERMS = {
   history: ['Ver o Histórico', 'Quem alterou o quê e quando'],
   revert: ['Reverter alterações', 'Precisa também de Ver o Histórico'],
   backup: ['Restaurar backups', 'Precisa também de Ver o Histórico'],
-  access: ['Gerenciar pessoas', 'Criar, remover e mudar o cargo de quem está abaixo'],
+  invite: ['Criar usuário e senha', 'Dar acesso a alguém, com cargo até o próprio nível'],
+  access: ['Mudar cargo e remover pessoas', 'Só de quem está abaixo, com cargo até o próprio nível'],
 };
 const BASIC = ['deliver', 'absent', 'add', 'edit', 'remove', 'report', 'save', 'export'];
 const DEFAULT_PERMS = {
   moderador: BASIC,
   supervisor: [...BASIC, 'history'],
   gerente: [...BASIC, 'history', 'revert'],
-  adm: [...BASIC, 'history', 'revert', 'backup', 'access'],
+  adm: [...BASIC, 'history', 'revert', 'backup', 'invite', 'access'],
 };
 const CYCLE_DAYS = 30;
 const SOON_DAYS = 5;
@@ -337,7 +338,9 @@ function mySlot() { return slots.find((x) => x.id === mySlotId); }
 function isAdmin() { const me = mySlot(); return Boolean(me && me.role === 'admin'); }
 function permsOf(role) {
   if (role === 'admin') return Object.fromEntries(Object.keys(PERMS).map((k) => [k, true]));
-  return state?.perms?.[role] || Object.fromEntries((DEFAULT_PERMS[role] || []).map((k) => [k, true]));
+  const saved = state?.perms?.[role];
+  if (saved) return 'invite' in saved ? saved : { ...saved, invite: Boolean(saved.access) };
+  return Object.fromEntries((DEFAULT_PERMS[role] || []).map((k) => [k, true]));
 }
 function can(perm) { const me = mySlot(); return Boolean(me && permsOf(me.role)[perm]); }
 function need(perm) {
@@ -1026,7 +1029,7 @@ function canManage(sl) {
   return isAdmin() || (can('access') && rank(sl.role) < rank(mySlot().role));
 }
 function rolesICanGive() {
-  return Object.keys(ROLES).filter((r) => isAdmin() || rank(r) < rank(mySlot().role));
+  return Object.keys(ROLES).filter((r) => rank(r) <= rank(mySlot().role));
 }
 
 async function pullLatest() {
@@ -1051,7 +1054,10 @@ function adoptAccess(remote) {
   state.perms = remote.data.perms;
   if (permsOf(role).access) {
     const bosses = remote.slots.filter((x) => rank(x.role) >= rank(role) && x.id !== mySlotId);
-    slots = [...bosses, ...slots.filter((x) => x.id !== mySlotId && !bosses.some((b) => b.id === x.id) && rank(x.role) < rank(role)), { ...local, role }];
+    slots = [...bosses, ...slots.filter((x) => x.id !== mySlotId && !bosses.some((b) => b.id === x.id) && rank(x.role) <= rank(role)), { ...local, role }];
+  } else if (permsOf(role).invite) {
+    const fresh = slots.filter((x) => !remote.slots.some((y) => y.id === x.id) && rank(x.role) <= rank(role));
+    slots = [...remote.slots.map((x) => (x.id === mySlotId ? { ...local, role } : x)), ...fresh];
   } else {
     slots = remote.slots.map((x) => (x.id === mySlotId ? { ...local, role } : x));
   }
@@ -1121,7 +1127,7 @@ async function revertEntry(id) {
 function renderTeam() {
   const gives = rolesICanGive();
   const order = [...slots].sort((a, b) => rank(b.role) - rank(a.role));
-  $('#addPerson').hidden = !can('access');
+  $('#addPerson').hidden = !can('invite');
   $('#teamList').innerHTML = order.map((sl) => {
     const manage = canManage(sl);
     return `<li class="person r-${sl.role}"><div class="avatar">${esc(initials(sl.label))}</div>
@@ -1187,7 +1193,7 @@ async function kickPerson(id) {
 }
 
 function openAddPerson() {
-  if (!need('access')) return;
+  if (!need('invite')) return;
   const gives = rolesICanGive();
   openModal('Adicionar pessoa', `
     <p class="muted">Cada pessoa entra com a própria senha e vê o que o cargo dela permite.</p>
@@ -1202,6 +1208,7 @@ function openAddPerson() {
       label: 'Adicionar', cls: 'primary', onClick: async () => {
         const label = $('#fLabel').value.trim();
         const role = $('#fRole').value;
+        if (!need('invite') || !rolesICanGive().includes(role)) return false;
         if (!label) { toast('Coloque o nome da pessoa'); return false; }
         if (slots.some((x) => x.label.toLowerCase() === label.toLowerCase())) { toast('Já existe alguém com esse nome'); return false; }
         if (!pwValid($('#fPw1').value, $('#fPw2').value)) return false;
@@ -1235,13 +1242,14 @@ function applyScene() {
 }
 
 function spark(x, y, strong) {
+  document.querySelectorAll('.fx').forEach((el) => el.remove());
   const fx = document.createElement('div');
   fx.className = `fx ${strong ? 'strong' : ''}`;
   fx.style.left = `${x}px`;
   fx.style.top = `${y}px`;
   fx.innerHTML = Array.from({ length: strong ? 12 : 0 }, (_, i) => `<i style="--a:${i * 30}deg;--d:${34 + (i % 3) * 14}px"></i>`).join('');
   document.body.append(fx);
-  setTimeout(() => fx.remove(), 750);
+  setTimeout(() => fx.remove(), strong ? 380 : 200);
 }
 
 function flash(memberUid) {

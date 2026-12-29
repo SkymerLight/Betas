@@ -299,11 +299,11 @@ input[type="checkbox"] { width: 22px; height: 22px; min-height: 0; flex: none; a
 @keyframes rise { from { opacity: 0; transform: translateY(18px); } }
 
 .fx { position: fixed; z-index: 60; width: 0; height: 0; pointer-events: none; }
-.fx::before { content: ""; position: absolute; left: -30px; top: -30px; width: 60px; height: 60px; border-radius: 50%; border: 2px solid var(--n2); animation: ring .5s ease-out both; }
+.fx::before { content: ""; position: absolute; left: -18px; top: -18px; width: 36px; height: 36px; border-radius: 50%; border: 1.5px solid #fff; animation: ring .18s ease-out both; }
 .fx.strong::before { border-color: var(--ok); }
-.fx i { position: absolute; left: -2px; top: -2px; width: 5px; height: 5px; border-radius: 50%; background: var(--ok); animation: fly .65s ease-out both; }
+.fx i { position: absolute; left: -2px; top: -2px; width: 5px; height: 5px; border-radius: 50%; background: var(--ok); animation: fly .36s ease-out both; }
 .fx i:nth-child(even) { background: var(--n2); }
-@keyframes ring { from { transform: scale(.1); opacity: 1; } to { transform: scale(1.1); opacity: 0; } }
+@keyframes ring { from { transform: scale(.3); opacity: .55; } to { transform: scale(1); opacity: 0; } }
 @keyframes fly { from { transform: rotate(var(--a)) translateX(6px); opacity: 1; } to { transform: rotate(var(--a)) translateX(var(--d)) scale(.3); opacity: 0; } }
 
 .log { display: flex; align-items: center; gap: 14px; padding: 14px 16px; transition: transform .2s, box-shadow .25s; }
