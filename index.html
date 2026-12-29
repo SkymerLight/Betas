@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
-  <meta name="theme-color" content="#0b0c12">
+  <meta name="theme-color" content="#05040f">
   <meta name="apple-mobile-web-app-title" content="Controle VIP">
   <title>Controle VIP</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'><path fill='%23f5c451' d='M3 18h18l-1.5-10-5 4L12 5l-2.5 7-5-4z'/></svg>">
@@ -12,10 +12,24 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=4">
+  <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@500;600;700&family=Chakra+Petch:wght@600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=5">
 </head>
 <body>
+  <div class="bg" aria-hidden="true">
+    <div id="stars"></div>
+    <svg viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+      <defs>
+        <linearGradient id="beam" x1="0" y1="1" x2="1" y2="0"><stop offset="0" class="s1" stop-opacity=".5"/><stop offset="1" class="s1" stop-opacity="0"/></linearGradient>
+        <linearGradient id="beam2" x1="0" y1="1" x2="1" y2="0"><stop offset="0" class="s2" stop-opacity="0"/><stop offset="1" class="s2" stop-opacity=".4"/></linearGradient>
+      </defs>
+      <path fill="url(#beam)" d="M-40 1040 560 440h70L30 1040zM-60 240 220-40h46L-60 286zM60 1040 330 770h26L86 1040z"/>
+      <path fill="url(#beam2)" d="M1000 700 1640 60v90L1090 700zM1240 640 1640 240v26L1266 640z"/>
+      <g class="wire a"><path d="M0 100h380L490 8h100M0 300l120-120h260l70-70h240l60-60h200"/><path d="M640 1000l180-80h270l40-30h180l90-60h200"/></g>
+      <g class="wire b"><path d="M1600 470h-90l-70 70h-180l-80 80H980"/><path d="M1240 1000l70-74h150l34-30h110M1600 190l-60 60h-120"/></g>
+      <g class="run"><path d="M0 100h380L490 8h100"/><path d="M640 1000l180-80h270l40-30h180l90-60h200"/><path d="M1600 470h-90l-70 70h-180l-80 80H980"/><path d="M0 300l120-120h260l70-70h240l60-60h200"/></g>
+    </svg>
+  </div>
   <section id="lock" class="lock">
     <form id="lockForm" class="lock-card">
       <div class="lock-top">
@@ -34,34 +48,50 @@
 
   <main id="app" hidden>
     <header class="hero">
+      <div class="scene" aria-hidden="true">
+        <i class="orb"></i>
+        <svg viewBox="0 0 340 190">
+          <defs>
+            <linearGradient id="cw" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="s1" stop-opacity=".75"/><stop offset=".75" class="s1" stop-opacity=".28"/><stop offset="1" class="s2" stop-opacity=".12"/></linearGradient>
+            <linearGradient id="cw2" x1="0" y1="0" x2="1" y2="1"><stop offset="0" class="s2" stop-opacity=".55"/><stop offset="1" class="s1" stop-opacity=".05"/></linearGradient>
+          </defs>
+          <path class="back" d="M44 168 96 74l34 62 62-104 34 100 60-44 12 86Q170 118 44 168z"/>
+          <path class="front" d="M36 180 22 28q34 84 72 104 14-24 20-62 12 48 34 60 46-26 74-108 4 88 36 122 32-10 52-52l-18 90Q168 136 36 180z"/>
+          <path class="facet" d="M222 22q4 88 36 122-54-16-110-14 46-26 74-108zM22 28q34 84 72 104-34 16-52 36z"/>
+          <g class="gems"><circle cx="22" cy="24" r="8"/><circle cx="114" cy="66" r="7"/><circle cx="222" cy="18" r="9"/><circle cx="310" cy="88" r="7"/></g>
+        </svg>
+      </div>
       <div class="wrap">
         <div class="top">
           <div class="crown"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18l-1.5-10-5 4L12 5l-2.5 7-5-4z"/></svg></div>
           <div class="brand">
-            <h1>Controle VIP</h1>
+            <h1>Controle <b>VIP</b></h1>
             <span id="syncState" class="sync" role="status"></span>
+            <span id="backup" class="backup"></span>
           </div>
-          <button class="btn dark" id="saveGh" type="button"><span>Salvar</span><em>no GitHub</em></button>
+          <button class="btn save" id="saveGh" type="button" title="Salvar no GitHub" aria-label="Salvar no GitHub"><svg class="gh" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg><span>Salvar</span><em>no GitHub</em></button>
           <button class="btn icon-btn" id="settingsBtn" type="button" title="Configurações" aria-label="Configurações">
           <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
         </button>
         </div>
-        <h2 id="headline"></h2>
-        <p id="today"></p>
-        <p id="backup" class="backup"></p>
+        <p id="hello" class="hello"></p>
         <div id="agenda" class="agenda" role="group" aria-label="Quem vence nos próximos 30 dias"></div>
       </div>
     </header>
 
     <div class="wrap content">
       <nav class="dock">
-        <button class="tab" type="button" data-cat="betas">Betas <span id="count-betas"></span></button>
-        <button class="tab" type="button" data-cat="similar">Similar <span id="count-similar"></span></button>
-        <button class="btn primary" id="addBtn" type="button">Adicionar</button>
+        <button class="tab" type="button" data-cat="betas"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18h16l1-10-5 4-4-7-4 7-5-4z"/></svg>Betas <span id="count-betas"></span></button>
+        <button class="tab" type="button" data-cat="similar"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.4 6.600L21 12l-6.600 2.400L12 21l-2.400-6.600L3 12l6.600-2.400z"/></svg>Similar <span id="count-similar"></span></button>
+        <button class="tab" type="button" data-cat="history" hidden><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v5h5M4.600 10a8 8 0 1 1-.4 4.500M12 8v4.500l3 1.800"/></svg>Histórico</button>
+        <button class="tab" type="button" data-cat="team"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.500 2.800v5.700c0 4.600-3 7.800-7.500 9.500-4.500-1.700-7.500-4.900-7.500-9.500V5.800z"/></svg>Equipe</button>
+        <button class="btn primary" id="addBtn" type="button" aria-label="Adicionar membro"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Adicionar</span></button>
       </nav>
 
+      <div id="views">
+      <section id="viewMembers">
       <div class="toolbar">
-        <input id="search" type="search" placeholder="Buscar nome, ID ou e-mail" aria-label="Buscar membro">
+        <div class="search"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.500"/><path d="m20 20-4.300-4.300"/></svg><input id="search" type="search" placeholder="Buscar nome, ID ou e-mail" aria-label="Buscar membro"></div>
         <select id="platFilter" aria-label="Plataforma">
           <option value="all">Plataformas</option>
           <option value="android">Android</option>
@@ -80,19 +110,45 @@
 
       <div id="chips" class="chips" role="group" aria-label="Situação"></div>
       <div class="tools">
-        <button id="report" class="btn" type="button">Copiar relatório</button>
-        <button id="historyBtn" class="btn" type="button" hidden>Histórico</button>
-        <button id="mentions" class="btn quiet" type="button">Copiar menções destes <b></b></button>
+        <button id="report" class="btn" type="button"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8l4 4v14H6zM9 12h6M9 16h6M9 8h2"/></svg>Copiar relatório</button>
+        <button id="mentions" class="btn quiet" type="button"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg><span>Copiar menções destes <b></b> para o Discord</span></button>
       </div>
 
       <ul id="list" class="list"></ul>
       <p id="empty" class="empty-state" hidden>Ninguém aparece com esses filtros.</p>
+      </section>
+
+      <section id="viewHistory" hidden>
+        <div id="histTools" class="toolbar two">
+          <div class="search"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.500"/><path d="m20 20-4.300-4.300"/></svg><input id="histSearch" type="search" placeholder="Buscar pessoa, membro, ID, e-mail ou data" aria-label="Buscar no histórico"></div>
+          <select id="histWho" aria-label="Quem alterou"></select>
+        </div>
+        <div id="histTabs" class="chips"></div>
+        <p id="histInfo" class="info"></p>
+        <ul id="histList" class="logs"></ul>
+      </section>
+
+      <section id="viewTeam" hidden>
+        <div class="head"><h2>Equipe</h2><button id="addPerson" class="btn primary" type="button">Adicionar pessoa</button></div>
+        <ul id="teamList" class="people"></ul>
+        <div id="perms" class="panel" hidden>
+          <h2>Permissões dos cargos</h2>
+          <div id="permRoles" class="perm-roles" role="group" aria-label="Cargo"></div>
+          <p id="permInfo" class="info"></p>
+          <div id="permList" class="perm-list"></div>
+          <button id="permSave" class="btn primary" type="button">Salvar permissões</button>
+        </div>
+      </section>
+      </div>
     </div>
   </main>
 
   <dialog id="modal" aria-labelledby="modalTitle">
     <form method="dialog" id="modalForm">
-      <h2 id="modalTitle" tabindex="-1" autofocus></h2>
+      <div class="modal-head">
+        <h2 id="modalTitle" tabindex="-1" autofocus></h2>
+        <button id="modalClose" class="btn quiet" type="button" title="Fechar" aria-label="Fechar"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
       <div id="modalBody"></div>
       <div class="modal-actions" id="modalActions"></div>
     </form>
@@ -100,6 +156,6 @@
 
   <div id="toast" class="toast" role="status" hidden></div>
 
-  <script src="app.js?v=4"></script>
+  <script src="app.js?v=5"></script>
 </body>
 </html>

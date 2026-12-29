@@ -13,6 +13,14 @@ const PLATFORMS = {
   similar: { label: 'Similar' },
 };
 const ICONS = {
+  shield: '<path d="M12 3l7.500 2.800v5.700c0 4.600-3 7.800-7.500 9.500-4.500-1.700-7.500-4.900-7.500-9.500V5.800z"/>',
+  undo: '<path d="M4 5v5h5M4.600 10a8 8 0 1 1-.4 4.500"/>',
+  clock: '<circle cx="12" cy="12" r="8.500"/><path d="M12 7v5l3.500 2"/>',
+  mail: '<rect x="3" y="5" width="18" height="14" rx="2.500"/><path d="m4 7.500 8 6 8-6"/>',
+  discord: '<path d="M8.300 17.200c2.400.8 5 .8 7.400 0M8 6.300c-1.200.3-2.300.7-3.300 1.300C3.100 10.500 2.500 13.600 2.700 17c1.400 1 2.900 1.700 4.600 2.100l1-1.900M16 6.300c1.200.3 2.300.7 3.300 1.300 1.600 2.900 2.200 6 2 9.400-1.400 1-2.900 1.700-4.600 2.100l-1-1.900M8 6.300l.6 1.200a16 16 0 0 1 6.800 0l.6-1.200M9.200 12.600h.01M14.800 12.600h.01"/>',
+  box: '<path d="M4 8l8-4.500L20 8v8l-8 4.500L4 16zM4 8l8 4.500L20 8M12 12.500v8"/>',
+  crown: '<path d="M4 18h16l1-10-5 4-4-7-4 7-5-4z"/>',
+  funnel: '<path d="M4 5h16l-6.500 7.500V19l-3-1.500v-5z"/>',
   android: '<path d="M4 17a8 8 0 0 1 16 0zM7 6l2 3.5M17 6l-2 3.5M9 14h.01M15 14h.01"/>',
   tablet: '<rect x="4" y="3" width="16" height="18" rx="2.5"/><path d="M11 18h2"/>',
   ios: '<rect x="7" y="2.5" width="10" height="19" rx="2.8"/><path d="M11 5.5h2"/>',
@@ -23,6 +31,34 @@ const ICONS = {
   calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/><path d="M3.5 10h17M8 2.5V6M16 2.5V6"/>',
   pencil: '<path d="M4 20l1-4.5L16.5 4 20 7.5 8.5 19z"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13"/>',
+};
+const ROLES = {
+  admin: { label: 'GM', rank: 5 },
+  adm: { label: 'ADM', rank: 4 },
+  gerente: { label: 'Gerente', rank: 3 },
+  supervisor: { label: 'Supervisor', rank: 2 },
+  moderador: { label: 'Moderador', rank: 1 },
+};
+const PERMS = {
+  deliver: ['Entregar VIP', 'Marcar entregue, mudar a data e desfazer'],
+  absent: ['Marcar "Não trabalhou"', 'Registrar e apagar faltas'],
+  add: ['Adicionar membros', 'Cadastrar gente nova em Betas e Similar'],
+  edit: ['Editar membros', 'Nome, ID, e-mail, plataformas e observação'],
+  remove: ['Retirar membros', 'Retirar da equipe e excluir cadastro'],
+  report: ['Copiar relatório e menções', 'Copiar a lista inteira de uma vez'],
+  save: ['Salvar no GitHub', 'Com token próprio; sem isso, a mudança fica só no aparelho da pessoa'],
+  export: ['Exportar backup', 'Baixar um arquivo com todos os membros'],
+  history: ['Ver o Histórico', 'Quem alterou o quê e quando'],
+  revert: ['Reverter alterações', 'Precisa também de Ver o Histórico'],
+  backup: ['Restaurar backups', 'Precisa também de Ver o Histórico'],
+  access: ['Gerenciar pessoas', 'Criar, remover e mudar o cargo de quem está abaixo'],
+};
+const BASIC = ['deliver', 'absent', 'add', 'edit', 'remove', 'report', 'save', 'export'];
+const DEFAULT_PERMS = {
+  moderador: BASIC,
+  supervisor: [...BASIC, 'history'],
+  gerente: [...BASIC, 'history', 'revert'],
+  adm: [...BASIC, 'history', 'revert', 'backup', 'access'],
 };
 const CYCLE_DAYS = 30;
 const SOON_DAYS = 5;
@@ -36,6 +72,7 @@ const LS = {
   token: 'vip.ghToken',
   tab: 'vip.tab',
   sort: 'vip.sort',
+  scene: 'vip.scene',
   last: 'vip.lastCopied',
 };
 
@@ -122,7 +159,7 @@ async function pwKey(pw, salt, iter) {
 }
 const dataKey = (raw) => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
 
-async function makeSlot(label, pw, id = uid(), role = 'member') {
+async function makeSlot(label, pw, id = uid(), role = 'moderador') {
   const salt = rand(16);
   const iv = rand(12);
   const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await pwKey(pw, salt, ITERATIONS), dekRaw);
@@ -186,12 +223,13 @@ let saving = false;
 function scheduleAutoSave() {
   clearTimeout(autoTimer);
   autoTimer = null;
-  if (!lsGet(LS.token)) return;
+  if (!lsGet(LS.token) || !can('save')) return;
   autoTimer = setTimeout(() => { autoTimer = null; saveToGitHub({ auto: true }); }, AUTOSAVE_MS);
   renderSync();
 }
 
 async function saveToGitHub({ force = false, auto = false } = {}) {
+  if (!can('save')) { if (!auto) need('save'); return; }
   if (!lsGet(LS.token)) { if (!auto) openTokenModal(true); return; }
   if (saving) { if (auto) scheduleAutoSave(); return; }
   if (auto && !lsGet(LS.dirty)) return;
@@ -218,6 +256,7 @@ async function saveToGitHub({ force = false, auto = false } = {}) {
     if (current && force) {
       try {
         const lost = await openBlob(current.blob, password);
+        adoptAccess(lost);
         state.log = mergeLogs(lost.data.log, state.log);
         addLog(`Sobrescreveu a versão de ${lost.data.updatedBy || 'outra pessoa'}`, diffMembers(lost.data.members, state.members));
       } catch {}
@@ -284,17 +323,28 @@ async function commit(text = '') {
 }
 
 function applyOpened(o) {
+  permDraft = null;
   state = o.data;
   committed = JSON.stringify(state.members);
   if (o.dek) {
     dekRaw = o.dek;
-    slots = o.slots.map((x, i) => (x.role ? x : { ...x, role: i === 0 ? 'admin' : 'member' }));
+    slots = o.slots.map((x, i) => (ROLES[x.role] ? x : { ...x, role: !x.role && i === 0 ? 'admin' : 'moderador' }));
     mySlotId = o.slotId;
   }
 }
 
 function mySlot() { return slots.find((x) => x.id === mySlotId); }
 function isAdmin() { const me = mySlot(); return Boolean(me && me.role === 'admin'); }
+function permsOf(role) {
+  if (role === 'admin') return Object.fromEntries(Object.keys(PERMS).map((k) => [k, true]));
+  return state?.perms?.[role] || Object.fromEntries((DEFAULT_PERMS[role] || []).map((k) => [k, true]));
+}
+function can(perm) { const me = mySlot(); return Boolean(me && permsOf(me.role)[perm]); }
+function need(perm) {
+  if (can(perm)) return true;
+  toast('Seu cargo não tem permissão para isso');
+  return false;
+}
 
 async function unlock(pw, remember) {
   if (!remoteBlob) remoteBlob = await loadRemote();
@@ -306,6 +356,7 @@ async function unlock(pw, remember) {
 
   const useLocal = local && local.data.updatedAt > remote.data.updatedAt;
   applyOpened(useLocal ? local : remote);
+  if (useLocal) adoptAccess(remote);
   baseUpdatedAt = remote.data.updatedAt;
   password = pw;
 
@@ -328,6 +379,7 @@ async function unlock(pw, remember) {
   $('#lock').hidden = true;
   $('#app').hidden = false;
   render();
+  enter();
   renderBackup();
   loadBackups();
   if (lsGet(LS.dirty)) scheduleAutoSave();
@@ -353,7 +405,7 @@ function platsOf(m) {
   return valid;
 }
 
-const icon = (name) => `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+const icon = (name) => `<svg class="ic i-${name}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 
 function platTag(key) {
   const p = PLATFORMS[key];
@@ -429,13 +481,6 @@ function renderSync() {
 
 function renderHero(inTab) {
   const today = dayStart(new Date());
-  const pending = inTab.filter(isPending).length;
-  const done = inTab.filter(isDone).length;
-  $('#headline').textContent = pending
-    ? `${plural(pending, 'membro', 'membros')} para resolver`
-    : (inTab.length ? 'Tudo resolvido por aqui' : 'Nenhum membro ainda');
-  $('#today').textContent = `${today.toLocaleDateString('pt-BR', { day: 'numeric', month: 'long', year: 'numeric' })} · ${done} de ${inTab.length} em dia`;
-
   const byDay = {};
   for (const m of inTab) {
     const left = daysLeft(m);
@@ -452,6 +497,18 @@ function renderHero(inTab) {
 }
 
 function render() {
+  const team = currentCat === 'team';
+  if (currentCat === 'history' && !can('history')) currentCat = 'betas';
+  const history = currentCat === 'history';
+  if (!team && !history && !CATS[currentCat]) currentCat = 'betas';
+  document.querySelector('.tab[data-cat="history"]').hidden = !can('history');
+  $('#saveGh').hidden = !can('save');
+  $('#addBtn').hidden = team || history || !can('add');
+  $('#viewMembers').hidden = team || history;
+  $('#viewHistory').hidden = !history;
+  $('#viewTeam').hidden = !team;
+  $('#agenda').hidden = team || history;
+  applyScene();
   document.querySelectorAll('.tab').forEach((t) => {
     t.classList.toggle('active', t.dataset.cat === currentCat);
     t.setAttribute('aria-pressed', t.dataset.cat === currentCat);
@@ -461,13 +518,17 @@ function render() {
     $(`#count-${cat}`).textContent = `${ms.filter(isDone).length}/${ms.length}`;
   }
 
+  renderSync();
+  if (history) { renderHistory(); return; }
+  if (team) { renderTeam(); return; }
+
   const inTab = state.members.filter((m) => m.cat === currentCat);
   if (dayFilter !== null && !inTab.some((m) => daysLeft(m) === dayFilter)) dayFilter = null;
   renderHero(inTab);
 
   $('#chips').innerHTML = Object.entries(FILTERS).map(([k, f]) => {
     const n = inTab.filter(f.test).length;
-    return `<button type="button" class="chip ${k}" data-filter="${k}" aria-pressed="${dayFilter === null && filter === k}">${f.label} <b>${n}</b></button>`;
+    return `<button type="button" class="chip ${k}" data-filter="${k}" aria-pressed="${dayFilter === null && filter === k}">${k === 'all' ? icon('funnel') : ''}${f.label} <b>${n}</b></button>`;
   }).join('');
 
   const q = $('#search').value.trim().toLowerCase();
@@ -485,10 +546,9 @@ function render() {
   $('#list').innerHTML = shown.map(cardHtml).join('');
   $('#empty').hidden = shown.length > 0;
   const mentions = shown.filter((m) => m.discord).length;
-  $('#historyBtn').hidden = !isAdmin();
-  $('#mentions').hidden = !mentions;
+  $('#report').hidden = !can('report');
+  $('#mentions').hidden = !mentions || !can('report');
   $('#mentions b').textContent = mentions;
-  renderSync();
 }
 
 function cardState(m) {
@@ -500,7 +560,7 @@ function cardState(m) {
 
 function fieldHtml(m, label, val, kind) {
   const on = lastCopied.uid === m.uid && lastCopied.kind === kind ? 'last-field' : '';
-  const text = `<span class="field-text"><small>${label}</small><span class="val">${val ? esc(val) : 'vazio'}</span></span>`;
+  const text = `${icon(kind === 'id' ? 'discord' : 'mail')}<span class="field-text"><small>${label}</small><span class="val">${val ? esc(val) : 'vazio'}</span></span>`;
   if (!val) return `<div class="field empty">${text}</div>`;
   return `<button type="button" class="field f-${kind} ${on}" data-act="copy" data-kind="${kind}" data-uid="${m.uid}" title="${esc(val)}">
     ${text}<span class="cp">${icon('copy')}<span>Copiar</span></span></button>`;
@@ -510,20 +570,23 @@ function cardHtml(m) {
   const plats = platsOf(m);
   const btn = (act, cls, html, title = '') =>
     `<button type="button" class="btn ${cls}" data-act="${act}" data-uid="${m.uid}" ${title ? `title="${title}" aria-label="${title}"` : ''}>${html}</button>`;
-  const actions = isDone(m)
-    ? btn('undo', 'quiet', 'Desfazer entrega')
-    : `<div class="split">${btn('deliver', 'ok', `${icon('check')}Marcar entregue`)}${btn('date', 'ok', icon('calendar'), 'Entreguei em outro dia')}</div>
-       ${isAbsent(m) ? btn('undo-absent', 'quiet', 'Desfazer falta') : btn('absent', '', 'Não trabalhou')}`;
+  const deliver = can('deliver');
+  let actions = '';
+  if (isDone(m)) actions = deliver ? btn('undo', 'quiet', `${icon('undo')}Desfazer entrega`) : '';
+  else {
+    if (deliver) actions += `<div class="split">${btn('deliver', 'ok', `${icon('check')}Marcar entregue`)}${btn('date', 'ok', icon('calendar'), 'Entreguei em outro dia')}</div>`;
+    if (can('absent')) actions += isAbsent(m) ? btn('undo-absent', 'quiet', `${icon('undo')}Desfazer falta`) : btn('absent', '', 'Não trabalhou');
+  }
   return `
     <li class="item p-${plats[0] || 'none'} st-${cardState(m)} ${lastCopied.uid === m.uid ? 'last' : ''}" data-uid="${m.uid}">
       <div class="body">
         <div class="who">
           <div class="avatar">${esc(initials(m.name))}</div>
           <div class="who-text">
-            <div class="name ${m.name ? '' : 'empty'}">${m.name ? esc(m.name) : 'sem nome'}</div>
+            <div class="name ${m.name ? '' : 'empty'}">${m.name ? esc(m.name) : 'sem nome'}${isDone(m) ? icon('crown') : ''}</div>
             <div class="tags">${plats.length ? plats.map(platTag).join('') : platTag('')}<span class="last-badge">Último copiado</span></div>
           </div>
-          ${btn('edit', 'quiet edit', `${icon('pencil')}<span>Editar</span>`)}
+          ${can('edit') ? btn('edit', 'quiet edit', `${icon('pencil')}<span>Editar</span>`) : ''}
         </div>
         <div class="fields">${fieldHtml(m, 'Discord', m.discord, 'id')}${fieldHtml(m, 'E-mail', m.email, 'email')}</div>
         <div class="acts">${actions}</div>
@@ -531,16 +594,16 @@ function cardHtml(m) {
         ${m.note ? `<p class="note">${esc(m.note)}</p>` : ''}
       </div>
       <div class="stub">
-        <button type="button" class="col" data-act="date" data-uid="${m.uid}" title="${isDone(m) ? 'Mudar a data da entrega' : 'Registrar entrega em outro dia'}">${statusHtml(m)}</button>
+        ${deliver ? `<button type="button" class="col" data-act="date" data-uid="${m.uid}" title="${isDone(m) ? 'Mudar a data da entrega' : 'Registrar entrega em outro dia'}">${statusHtml(m)}</button>` : `<div class="col">${statusHtml(m)}</div>`}
         <div class="col">${nextHtml(m)}</div>
-        ${meterHtml(m)}
+        ${meterHtml(m)}${isDone(m) ? `<span class="seal">${icon('check')}</span>` : ''}
       </div>
     </li>`;
 }
 
 function statusHtml(m) {
   const last = lastDelivery(m);
-  const col = (label, main, small) => `<small>${label}${icon('pencil')}</small><strong>${main}</strong><span>${small}</span>`;
+  const col = (label, main, small) => `<small>${icon('calendar')}${label}${can('deliver') ? icon('pencil') : ''}</small><strong>${main}</strong><span>${small}</span>`;
   if (isDone(m)) return col('Entregue', fmtDay(last), `às ${fmtTime(last)}`);
   if (isAbsent(m)) return col('Não trabalhou', fmtDay(absences(m).pop()), last ? `último VIP ${fmtDay(last)}` : 'nunca recebeu');
   return col('Pendente', last ? fmtDay(last) : '—', last ? 'última entrega' : 'nunca recebeu');
@@ -548,10 +611,10 @@ function statusHtml(m) {
 
 function nextHtml(m) {
   const left = daysLeft(m);
-  if (left === null) return '<small>Próxima</small><strong>—</strong><span>sem data</span>';
+  if (left === null) return `<small>${icon('clock')}Próxima</small><strong>—</strong><span>sem data</span>`;
   const date = `<strong>${fmtDay(nextDue(m))}</strong>`;
-  if (left <= 0) return `<small>Venceu em</small>${date}<span>${left === 0 ? 'hoje' : `há ${plural(-left, 'dia', 'dias')}`}</span>`;
-  return `<small>${isAbsent(m) ? 'Reavaliar' : 'Próxima'}</small>${date}<span>${left === 1 ? 'amanhã' : `faltam ${left} dias`}</span>`;
+  if (left <= 0) return `<small>${icon('clock')}Venceu em</small>${date}<span>${left === 0 ? 'hoje' : `há ${plural(-left, 'dia', 'dias')}`}</span>`;
+  return `<small>${icon('clock')}${isAbsent(m) ? 'Reavaliar' : 'Próxima'}</small>${date}<span>${left === 1 ? 'amanhã' : `faltam ${left} dias`}</span>`;
 }
 
 function meterHtml(m) {
@@ -572,11 +635,19 @@ function idleHtml(m) {
   return `
     <div class="idle ${remove ? 'remove' : ''}">
       <span>${parts.join(' · ')}</span>
-      ${remove ? `<button type="button" class="btn danger" data-act="remove" data-uid="${m.uid}">Retirar da equipe</button>` : ''}
+      ${remove && can('remove') ? `<button type="button" class="btn danger" data-act="remove" data-uid="${m.uid}">Retirar da equipe</button>` : ''}
     </div>`;
 }
 
+let modalDirty = false;
+
+function closeModal() {
+  if (modalDirty && !confirm('Fechar sem salvar o que você mudou?')) return;
+  $('#modal').close();
+}
+
 function openModal(title, bodyHtml, actions) {
+  modalDirty = false;
   $('#modalTitle').textContent = title;
   $('#modalBody').innerHTML = bodyHtml;
   const box = $('#modalActions');
@@ -616,13 +687,17 @@ async function onCopy(m, kind, btn) {
   await copyText(text);
   toast(`Copiado: ${text}`);
   markLastCopied(m.uid, kind);
-  const label = btn.querySelector('.cp span');
+  const cp = btn.querySelector('.cp');
+  btn.classList.remove('copied');
+  void btn.offsetWidth;
   btn.classList.add('copied');
-  label.textContent = 'Copiado';
-  setTimeout(() => { btn.classList.remove('copied'); label.textContent = 'Copiar'; }, 1400);
+  cp.innerHTML = `${icon('check')}<span>Copiado!</span>`;
+  clearTimeout(btn._t);
+  btn._t = setTimeout(() => { btn.classList.remove('copied'); cp.innerHTML = `${icon('copy')}<span>Copiar</span>`; }, 1600);
 }
 
 async function copyMentions() {
+  if (!need('report')) return;
   const ids = shown.filter((m) => m.discord).map((m) => `<@${m.discord}>`);
   await copyText(ids.join(' '));
   toast(`${plural(ids.length, 'menção copiada', 'menções copiadas')}`);
@@ -643,18 +718,22 @@ async function change(text, fn, extra = []) {
 
 const who = (m) => m.name || m.email || m.discord;
 
-function markDelivered(m) {
-  return change(`VIP de ${who(m)} marcado como entregue`, () => setDeliveries(m, [...deliveries(m), new Date().toISOString()]),
+async function markDelivered(m) {
+  if (!need('deliver')) return;
+  await change(`VIP de ${who(m)} marcado como entregue`, () => setDeliveries(m, [...deliveries(m), new Date().toISOString()]),
     [{ label: 'Mudar data', onClick: () => openDeliveryDate(m) }]);
+  flash(m.uid);
 }
 
 function undoDelivery(m) {
+  if (!need('deliver')) return;
   const h = deliveries(m);
   const gone = h.pop();
   return change(`${who(m)}: entrega de ${fmtDate(gone)} apagada`, () => setDeliveries(m, h));
 }
 
 function setAbsent(m, on) {
+  if (!need('absent')) return;
   const list = [...(m.absences || [])].sort();
   if (on) list.push(new Date().toISOString());
   else list.pop();
@@ -662,6 +741,7 @@ function setAbsent(m, on) {
 }
 
 function onRemove(m) {
+  if (!need('remove')) return;
   openModal('Retirar da equipe?', `
     <p>Retirar <b>${esc(who(m))}</b> da aba <b>${CATS[m.cat]}</b>?</p>
     <p class="muted">O cadastro e o histórico de entregas são apagados do painel.</p>`, [
@@ -682,6 +762,7 @@ function parseWhen(value) {
 }
 
 function openDeliveryDate(m) {
+  if (!need('deliver')) return;
   const editing = isDone(m);
   const current = editing ? lastDelivery(m) : new Date().toISOString();
   const quick = [['Agora', 0], ['Ontem', 1], ['Anteontem', 2], ['Há 1 semana', 7]];
@@ -738,6 +819,7 @@ function readDates(id) {
 
 function openEdit(m) {
   const isNew = !m;
+  if (!need(isNew ? 'add' : 'edit')) return;
   const opts = Object.entries(CATS).map(([k, v]) =>
     `<option value="${k}" ${(m ? m.cat : currentCat) === k ? 'selected' : ''}>${v}</option>`).join('');
   const cur = m ? platsOf(m) : [];
@@ -745,7 +827,7 @@ function openEdit(m) {
     <label class="pchk ${k}"><input type="checkbox" name="fPlat" value="${k}" ${cur.includes(k) ? 'checked' : ''}>
       <span class="ptag ${k}">${icon(k)}${v.label}</span></label>`).join('');
   const actions = [];
-  if (!isNew) {
+  if (!isNew && can('remove')) {
     actions.push({
       label: 'Excluir', cls: 'danger left', onClick: async () => {
         if (!confirm('Excluir este membro?')) return false;
@@ -762,8 +844,8 @@ function openEdit(m) {
       if (!discord && !email) { toast('Preencha o ID ou o e-mail'); return false; }
       const twin = discord && state.members.find((x) => x !== m && x.cat === cat && x.discord === discord);
       if (twin && !confirm(`${who(twin)} já usa esse ID em ${CATS[cat]}. Salvar mesmo assim?`)) return false;
-      const got = readDates('fHist');
-      const missed = got && readDates('fAbs');
+      const got = can('deliver') ? readDates('fHist') : (m ? deliveries(m) : []);
+      const missed = got && (can('absent') ? readDates('fAbs') : (m?.absences || []));
       if (!got || !missed) return false;
       await change(`${$('#fName').value.trim() || email || discord} ${isNew ? 'adicionado' : 'editado'}`, () => {
         const target = m || { uid: uid() };
@@ -774,8 +856,8 @@ function openEdit(m) {
         target.note = $('#fNote').value.trim();
         target.platforms = [...document.querySelectorAll('input[name="fPlat"]:checked')].map((x) => x.value);
         delete target.platform;
-        setDeliveries(target, got);
-        target.absences = missed;
+        if (isNew || can('deliver')) setDeliveries(target, got);
+        if (isNew || can('absent')) target.absences = missed;
         if (isNew) state.members.push(target);
       });
     },
@@ -786,8 +868,8 @@ function openEdit(m) {
     <label>E-mail ou usuário <input id="fEmail" value="${esc(m ? m.email : '')}" placeholder="email@exemplo.com" inputmode="email" autocapitalize="none" autocomplete="off"></label>
     <label>Categoria <select id="fCat">${opts}</select></label>
     <div class="pgroup"><span>Plataformas (marque uma ou mais)</span><div class="pchks">${platOpts}</div></div>
-    ${dateGroup('fHist', 'VIP entregue em', m ? deliveries(m) : [], 'Adicionar entrega')}
-    ${dateGroup('fAbs', 'Não trabalhou em', m ? [...(m.absences || [])].sort() : [], 'Adicionar falta')}
+    ${can('deliver') ? dateGroup('fHist', 'VIP entregue em', m ? deliveries(m) : [], 'Adicionar entrega') : ''}
+    ${can('absent') ? dateGroup('fAbs', 'Não trabalhou em', m ? [...(m.absences || [])].sort() : [], 'Adicionar falta') : ''}
     <label>Observação <input id="fNote" value="${esc(m ? m.note : '')}" placeholder="Opcional"></label>`, actions);
   $('#modalBody').querySelectorAll('[data-add]').forEach((b) => b.addEventListener('click', () => {
     $(`#${b.dataset.add}`).insertAdjacentHTML('afterbegin', dateRow(new Date().toISOString()));
@@ -923,6 +1005,7 @@ async function loadBackups() {
 }
 
 function renderBackup() {
+  if (currentCat === 'history') renderHistory();
   const el = $('#backup');
   const late = backups && Date.now() - new Date(backups.last).getTime() > 26 * 3600000;
   el.classList.toggle('late', Boolean(late || (backupError && !backups)));
@@ -930,12 +1013,28 @@ function renderBackup() {
   else el.textContent = backupError ? 'Último backup: não consegui consultar' : 'Último backup: consultando…';
 }
 
+let histTab = 'log';
+let permRole = 'moderador';
+let permDraft = null;
+
+const roleTag = (role) => `<span class="role r-${ROLES[role] ? role : 'moderador'}">${icon('shield')}${(ROLES[role] || ROLES.moderador).label}</span>`;
+const roleOf = (label) => slots.find((x) => x.label === label)?.role;
+const rank = (role) => ROLES[role]?.rank ?? 1;
+
+function canManage(sl) {
+  if (sl.id === mySlotId) return false;
+  return isAdmin() || (can('access') && rank(sl.role) < rank(mySlot().role));
+}
+function rolesICanGive() {
+  return Object.keys(ROLES).filter((r) => isAdmin() || rank(r) < rank(mySlot().role));
+}
+
 async function pullLatest() {
-  if (lsGet(LS.dirty) || saving) return;
+  if (!state || lsGet(LS.dirty) || saving || $('#modal').open) return;
   try {
     const blob = await loadRemote();
     const o = await openBlob(blob, password);
-    if (lsGet(LS.dirty) || saving || !(o.data.updatedAt > state.updatedAt)) return;
+    if (lsGet(LS.dirty) || saving || $('#modal').open || !(o.data.updatedAt > state.updatedAt)) return;
     applyOpened(o);
     remoteBlob = blob;
     baseUpdatedAt = o.data.updatedAt;
@@ -944,45 +1043,70 @@ async function pullLatest() {
   } catch {}
 }
 
-async function openHistory(tab = 'log', person = '') {
-  if (!isAdmin()) return;
-  await pullLatest();
-  if (!isAdmin()) return;
+function adoptAccess(remote) {
+  const mine = remote.slots?.find((x) => x.id === mySlotId);
+  if (!mine || mine.role === 'admin') return;
+  const role = ROLES[mine.role] ? mine.role : 'moderador';
+  const local = mySlot();
+  state.perms = remote.data.perms;
+  if (permsOf(role).access) {
+    const bosses = remote.slots.filter((x) => rank(x.role) >= rank(role) && x.id !== mySlotId);
+    slots = [...bosses, ...slots.filter((x) => x.id !== mySlotId && !bosses.some((b) => b.id === x.id) && rank(x.role) < rank(role)), { ...local, role }];
+  } else {
+    slots = remote.slots.map((x) => (x.id === mySlotId ? { ...local, role } : x));
+  }
+}
+
+function renderHistory() {
+  const canBackup = can('backup');
+  if (histTab === 'bk' && !canBackup) histTab = 'log';
+  $('#histTabs').innerHTML = [['log', 'Alterações'], ...(canBackup ? [['bk', 'Backups']] : [])].map(([k, l]) =>
+    `<button type="button" class="chip" data-hist="${k}" aria-pressed="${histTab === k}">${l}</button>`).join('');
+  $('#histTools').hidden = histTab !== 'log';
   const log = [...(state.log || [])].reverse();
+  const sel = $('#histWho');
+  const person = sel.value;
   const people = [...new Set(log.map((x) => x.by))];
-  const rows = log.filter((x) => !person || x.by === person).map((x) => {
+  sel.innerHTML = `<option value="">Todas as pessoas</option>${people.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('')}`;
+  sel.value = people.includes(person) ? person : '';
+
+  if (histTab === 'bk') {
+    const saved = [...(backups?.items || [])].sort((a, b) => b.at.localeCompare(a.at) || a.kind.localeCompare(b.kind));
+    $('#histList').innerHTML = saved.map((x) => `<li class="log"><span class="log-ic">${icon('box')}</span><div><strong>${x.kind === 'mes' ? 'Backup do mês' : 'Backup'}</strong>
+      <small>${fmtDay(x.at)} às ${fmtTime(x.at)}</small></div>
+      <button type="button" class="btn" data-restore="${esc(x.file)}">Restaurar</button></li>`).join('');
+    $('#histInfo').textContent = saved.length
+      ? 'Salvo a cada 12 horas. Ficam os dos últimos 3 dias e um por mês dos últimos 2 meses. Restaurar troca só os membros; senhas e cargos continuam os de agora.'
+      : 'Não encontrei backups agora.';
+    return;
+  }
+
+  const q = $('#histSearch').value.trim().toLowerCase();
+  const canRevert = can('revert');
+  const contact = (id) => { const m = state.members.find((x) => x.uid === id); return m ? `${m.discord} ${m.email}` : ''; };
+  const rows = log.filter((x) => {
+    if (sel.value && x.by !== sel.value) return false;
+    return !q || `${x.text} ${x.by} ${fmtFull(x.at)} ${x.changes.map((c) =>
+      `${c.name} ${contact(c.uid)} ${changeLines(c).join(' ')} ${JSON.stringify([c.old, c.new])}`).join(' ')}`.toLowerCase().includes(q);
+  });
+  $('#histList').innerHTML = rows.map((x) => {
     const states = x.changes.map(changeState);
-    const can = states.some((s) => s === 'ready' || s === 'moved');
+    const open = states.some((s) => s === 'ready' || s === 'moved');
     const done = states.length && states.every((s) => s === 'reverted');
     const some = x.changes.slice(0, 6).map((c) => `<li><b>${esc(c.name)}</b> ${changeLines(c).map(esc).join('<br>')}</li>`).join('');
     const more = x.changes.length > 6 ? `<li>e mais ${plural(x.changes.length - 6, 'membro', 'membros')}</li>` : '';
-    return `<li class="log">
-      <div><strong>${esc(x.text)}</strong><small>${esc(x.by)} · ${fmtFull(x.at)}</small>
+    const role = roleOf(x.by);
+    return `<li class="log ${done ? 'off' : ''}"><span class="log-ic">${icon(x.changes.length ? 'pencil' : 'shield')}</span>
+      <div><strong>${esc(x.text)}</strong><small>${esc(x.by)} ${role ? roleTag(role) : ''} ${fmtFull(x.at)}</small>
       ${x.changes.length ? `<ul>${some}${more}</ul>` : ''}</div>
-      ${can ? `<button type="button" class="btn" data-revert="${esc(x.id)}">Reverter</button>` : (done ? '<span class="tagline">Revertida</span>' : '')}</li>`;
+      ${open && canRevert ? `<button type="button" class="btn" data-revert="${esc(x.id)}">${icon('undo')}Reverter</button>` : (done ? '<span class="tagline">Revertida</span>' : '')}</li>`;
   }).join('');
-  const filterHtml = people.length > 1 ? `<label>Quem alterou <select id="fWho"><option value="">Todos</option>${people.map((p) =>
-    `<option ${p === person ? 'selected' : ''}>${esc(p)}</option>`).join('')}</select></label>` : '';
-  const saved = [...(backups?.items || [])].sort((a, b) => b.at.localeCompare(a.at) || a.kind.localeCompare(b.kind));
-  const bk = saved.map((x) => `<li class="log"><div><strong>${x.kind === 'mes' ? 'Backup do mês' : 'Backup'}</strong>
-    <small>${fmtDay(x.at)} às ${fmtTime(x.at)}</small></div>
-    <button type="button" class="btn" data-restore="${esc(x.file)}">Restaurar</button></li>`).join('');
-  openModal('Histórico', `
-    <div class="seg"><button type="button" class="chip" data-tab="log" aria-pressed="${tab === 'log'}">Alterações</button>
-      <button type="button" class="chip" data-tab="bk" aria-pressed="${tab === 'bk'}">Backups</button></div>
-    ${tab === 'log'
-      ? `${filterHtml}${rows ? `<ul class="logs">${rows}</ul>` : '<p class="muted">Nenhuma alteração registrada ainda. As próximas aparecem aqui.</p>'}`
-      : `<p class="muted">Salvo a cada 12 horas. Ficam os dos últimos 3 dias e um por mês dos últimos 2 meses. Restaurar troca só os membros; as senhas continuam as de agora.</p>
-         ${bk ? `<ul class="logs">${bk}</ul>` : '<p class="muted">Não encontrei backups agora.</p>'}`}`, [{ label: 'Fechar' }]);
-  const body = $('#modalBody');
-  body.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => openHistory(b.dataset.tab)));
-  $('#fWho')?.addEventListener('change', () => openHistory('log', $('#fWho').value));
-  body.querySelectorAll('[data-revert]').forEach((b) => b.addEventListener('click', () => revertEntry(b.dataset.revert, person)));
-  body.querySelectorAll('[data-restore]').forEach((b) => b.addEventListener('click', () => restoreBackup(b.dataset.restore)));
+  if (rows.length) $('#histInfo').textContent = plural(rows.length, 'alteração', 'alterações');
+  else $('#histInfo').textContent = log.length ? 'Nada encontrado nessa busca.' : 'Nenhuma alteração registrada ainda. As próximas aparecem aqui.';
 }
 
-async function revertEntry(id, person) {
-  if (!isAdmin()) return;
+async function revertEntry(id) {
+  if (!need('revert')) return;
   const x = (state.log || []).find((e) => e.id === id);
   if (!x) return;
   const todo = x.changes.filter((c) => ['ready', 'moved'].includes(changeState(c)));
@@ -991,12 +1115,148 @@ async function revertEntry(id, person) {
   if (!todo.length || !confirm(`Reverter "${x.text}", de ${x.by}?${warn}`)) return;
   todo.forEach(revertChange);
   await commit(`Reverteu: ${x.text}`);
-  await openHistory('log', person);
   toast('Alteração revertida');
 }
 
-async function restoreBackup(file) {
+function renderTeam() {
+  const gives = rolesICanGive();
+  const order = [...slots].sort((a, b) => rank(b.role) - rank(a.role));
+  $('#addPerson').hidden = !can('access');
+  $('#teamList').innerHTML = order.map((sl) => {
+    const manage = canManage(sl);
+    return `<li class="person r-${sl.role}"><div class="avatar">${esc(initials(sl.label))}</div>
+      <div class="person-text"><strong>${esc(sl.label)}${sl.id === mySlotId ? ' <em>você</em>' : ''}</strong>${roleTag(sl.role)}</div>
+      ${manage ? `<select data-role="${esc(sl.id)}" aria-label="Cargo de ${esc(sl.label)}">${gives.map((r) =>
+        `<option value="${r}" ${sl.role === r ? 'selected' : ''}>${ROLES[r].label}</option>`).join('')}</select>
+      <button type="button" class="btn quiet" data-rename="${esc(sl.id)}">Renomear</button>
+      <button type="button" class="btn danger" data-kick="${esc(sl.id)}">Remover</button>` : ''}</li>`;
+  }).join('');
+
+  $('#perms').hidden = !isAdmin();
   if (!isAdmin()) return;
+  permDraft ||= Object.fromEntries(Object.keys(ROLES).map((r) => [r, { ...permsOf(r) }]));
+  const gm = permRole === 'admin';
+  $('#permRoles').innerHTML = Object.keys(ROLES).map((r) =>
+    `<button type="button" class="role big r-${r}" data-perm-role="${r}" aria-pressed="${permRole === r}">${icon('shield')}${ROLES[r].label}</button>`).join('');
+  $('#permList').innerHTML = Object.entries(PERMS).map(([k, p]) => `<label class="perm">
+    <input type="checkbox" data-perm="${k}" ${permDraft[permRole][k] ? 'checked' : ''} ${gm ? 'disabled' : ''}>
+    <span><b>${p[0]}</b><small>${p[1]}</small></span></label>`).join('');
+  $('#permInfo').textContent = gm ? 'GM tem acesso a tudo e não pode ser alterado.' : `O que ${ROLES[permRole].label} pode fazer:`;
+  $('#permSave').disabled = !permsChanged();
+}
+
+function permsChanged() {
+  return Object.keys(ROLES).some((r) => r !== 'admin' && Object.keys(PERMS).some((k) => Boolean(permDraft[r][k]) !== Boolean(permsOf(r)[k])));
+}
+
+async function savePerms() {
+  if (!isAdmin()) return;
+  const names = Object.keys(ROLES).filter((r) => r !== 'admin' && Object.keys(PERMS).some((k) => Boolean(permDraft[r][k]) !== Boolean(permsOf(r)[k])));
+  if (!names.length) return;
+  state.perms = Object.fromEntries(Object.keys(ROLES).filter((r) => r !== 'admin').map((r) =>
+    [r, Object.fromEntries(Object.keys(PERMS).map((k) => [k, Boolean(permDraft[r][k])]))]));
+  permDraft = null;
+  await commit(`Permissões alteradas: ${names.map((r) => ROLES[r].label).join(', ')}`);
+  toast('Permissões salvas');
+}
+
+async function setRole(id, role) {
+  const sl = slots.find((x) => x.id === id);
+  if (!sl || !canManage(sl) || !rolesICanGive().includes(role)) return;
+  if (role === 'admin' && !confirm(`Dar o cargo GM para ${sl.label}?\n\nGM tem acesso a tudo, inclusive senhas e permissões.`)) { renderTeam(); return; }
+  slots = slots.map((x) => (x.id === id ? { ...x, role } : x));
+  await commit(`${sl.label} agora é ${ROLES[role].label}`);
+  toast(`${sl.label} agora é ${ROLES[role].label}`);
+}
+
+async function renamePerson(id) {
+  const sl = slots.find((x) => x.id === id);
+  if (!sl || !canManage(sl)) return;
+  const name = prompt('Novo nome:', sl.label)?.trim();
+  if (!name) return;
+  slots = slots.map((x) => (x.id === id ? { ...x, label: name } : x));
+  await commit(`Acesso de ${sl.label} renomeado para ${name}`);
+}
+
+async function kickPerson(id) {
+  const sl = slots.find((x) => x.id === id);
+  if (!sl || !canManage(sl) || !confirm(`Remover o acesso de ${sl.label}?`)) return;
+  slots = slots.filter((x) => x.id !== id);
+  await commit(`Acesso de ${sl.label} removido`);
+  toast(`Acesso de ${sl.label} removido`);
+}
+
+function openAddPerson() {
+  if (!need('access')) return;
+  const gives = rolesICanGive();
+  openModal('Adicionar pessoa', `
+    <p class="muted">Cada pessoa entra com a própria senha e vê o que o cargo dela permite.</p>
+    <label>Nome <input id="fLabel" placeholder="Ex.: João" autocomplete="off"></label>
+    <label>Cargo <select id="fRole">${gives.map((r) => `<option value="${r}" ${r === 'moderador' ? 'selected' : ''}>${ROLES[r].label}</option>`).join('')}</select></label>
+    <div class="row2">
+      <label>Senha <input id="fPw1" type="password" autocomplete="new-password"></label>
+      <label>Repita <input id="fPw2" type="password" autocomplete="new-password"></label>
+    </div>`, [
+    { label: 'Cancelar' },
+    {
+      label: 'Adicionar', cls: 'primary', onClick: async () => {
+        const label = $('#fLabel').value.trim();
+        const role = $('#fRole').value;
+        if (!label) { toast('Coloque o nome da pessoa'); return false; }
+        if (slots.some((x) => x.label.toLowerCase() === label.toLowerCase())) { toast('Já existe alguém com esse nome'); return false; }
+        if (!pwValid($('#fPw1').value, $('#fPw2').value)) return false;
+        slots = [...slots, await makeSlot(label, $('#fPw1').value, uid(), role)];
+        await commit(`Acesso de ${label} criado como ${ROLES[role].label}`);
+        toast(`${label} adicionado como ${ROLES[role].label}`);
+      },
+    },
+  ]);
+}
+
+const SCENES = {
+  manha: { label: 'Manhã', hello: 'Bom dia' },
+  tarde: { label: 'Tarde', hello: 'Boa tarde' },
+  noite: { label: 'Noite', hello: 'Boa noite' },
+  madrugada: { label: 'Madrugada', hello: 'Boa madrugada' },
+};
+
+function hourScene() {
+  const h = new Date().getHours();
+  if (h < 5) return 'madrugada';
+  if (h < 12) return 'manha';
+  return h < 18 ? 'tarde' : 'noite';
+}
+
+function applyScene() {
+  const chosen = lsGet(LS.scene);
+  document.documentElement.dataset.scene = SCENES[chosen] ? chosen : hourScene();
+  const me = mySlot();
+  if (state && me) $('#hello').innerHTML = `${SCENES[hourScene()].hello}, <b>${esc(me.label)}</b> ${roleTag(me.role)}`;
+}
+
+function spark(x, y, strong) {
+  const fx = document.createElement('div');
+  fx.className = `fx ${strong ? 'strong' : ''}`;
+  fx.style.left = `${x}px`;
+  fx.style.top = `${y}px`;
+  fx.innerHTML = Array.from({ length: strong ? 12 : 0 }, (_, i) => `<i style="--a:${i * 30}deg;--d:${34 + (i % 3) * 14}px"></i>`).join('');
+  document.body.append(fx);
+  setTimeout(() => fx.remove(), 750);
+}
+
+function flash(memberUid) {
+  document.querySelector(`.item[data-uid="${memberUid}"]`)?.classList.add('flash');
+}
+
+function enter() {
+  const box = $('#views');
+  box.classList.remove('enter');
+  void box.offsetWidth;
+  box.classList.add('enter');
+}
+
+async function restoreBackup(file) {
+  if (!need('backup')) return;
   let members;
   try {
     const r = await fetch(`${BACKUP_URL}${encodeURIComponent(file)}`, { cache: 'no-store' });
@@ -1013,7 +1273,6 @@ async function restoreBackup(file) {
   if (!confirm(`Restaurar o backup de ${when}?\n\nEle tem ${plural(members.length, 'membro', 'membros')} e muda ${plural(n, 'cadastro', 'cadastros')}. Dá para reverter depois pelo histórico.`)) return;
   state.members = members;
   await commit(`Restaurou o backup de ${when}`);
-  $('#modal').close();
   toast('Backup restaurado');
 }
 
@@ -1032,6 +1291,7 @@ function reportText(cat) {
 }
 
 async function copyReport() {
+  if (!need('report')) return;
   const n = state.members.filter((m) => m.cat === currentCat).length;
   if (!n) { toast('Nenhum membro nesta aba'); return; }
   await copyText(reportText(currentCat));
@@ -1040,80 +1300,28 @@ async function copyReport() {
 
 function openSettings() {
   const me = mySlot();
-  const admin = isAdmin();
   const actions = [];
-  if (admin) {
-    actions.push({ label: 'Histórico e backups', onClick: () => { setTimeout(openHistory, 0); } });
-    actions.push({ label: 'Senhas de acesso', onClick: () => { setTimeout(openPasswords, 0); } });
-    actions.push({ label: 'Token do GitHub', onClick: () => { setTimeout(() => openTokenModal(false), 0); } });
-  }
+  if (isAdmin()) actions.push({ label: 'Token do GitHub', onClick: () => { setTimeout(() => openTokenModal(false), 0); } });
   actions.push({ label: 'Trocar minha senha', onClick: () => { setTimeout(openChangePw, 0); } });
-  actions.push({ label: 'Exportar backup', onClick: exportBackup });
+  if (can('export')) actions.push({ label: 'Exportar backup', onClick: exportBackup });
   actions.push({ label: 'Sair', cls: 'danger', onClick: () => { lsDel(LS.pw); location.reload(); } });
+  actions.push({ label: 'Fechar', cls: 'primary' });
+  const chosen = lsGet(LS.scene) || '';
   openModal('Configurações', `
-    <p class="muted">Você entrou como <b>${esc(me ? me.label : '—')}</b>${admin ? ' <span class="you gold">principal</span>' : ''}.
-      Edições ficam salvas neste navegador na hora; use “Salvar no GitHub” para gravar no repositório
-      (e aparecer para os outros).</p>`, actions);
+    <p>Você entrou como <b>${esc(me ? me.label : '')}</b> ${me ? roleTag(me.role) : ''}</p>
+    <label>Fundo do painel <select id="fScene"><option value="">Automático, pela hora do dia</option>${Object.entries(SCENES).map(([k, v]) =>
+      `<option value="${k}" ${chosen === k ? 'selected' : ''}>${v.label}</option>`).join('')}</select></label>`, actions);
+  $('#fScene').addEventListener('change', () => {
+    if ($('#fScene').value) lsSet(LS.scene, $('#fScene').value);
+    else lsDel(LS.scene);
+    applyScene();
+  });
 }
 
 function pwValid(a, b) {
   if (a.length < 6) { toast('Use pelo menos 6 caracteres'); return false; }
   if (a !== b) { toast('As senhas não conferem'); return false; }
   return true;
-}
-
-function openPasswords() {
-  if (!isAdmin()) return;
-  const list = slots.map((sl) => `
-    <div class="slot">
-      <div class="slot-ic">${esc(initials(sl.label))}</div>
-      <div class="slot-name">${esc(sl.label)}${sl.id === mySlotId ? ' <span class="you">você</span>' : ''}${sl.role === 'admin' ? ' <span class="you gold">principal</span>' : ''}</div>
-      <button type="button" class="btn small ghost" data-rn="${sl.id}">Renomear</button>
-      ${sl.id === mySlotId ? '' : `<button type="button" class="btn small danger" data-rm="${sl.id}">Remover</button>`}
-    </div>`).join('');
-  openModal('Senhas de acesso', `
-    <p class="muted">Cada pessoa tem a própria senha e todas abrem o mesmo painel.</p>
-    <div class="slots">${list}</div>
-    <div class="add-box">
-      <strong>Adicionar senha</strong>
-      <label>Nome de quem vai usar <input id="fLabel" placeholder="Ex.: João"></label>
-      <div class="row2">
-        <label>Senha <input id="fPw1" type="password" autocomplete="new-password"></label>
-        <label>Repita <input id="fPw2" type="password" autocomplete="new-password"></label>
-      </div>
-    </div>
-    <p class="muted">Depois de adicionar ou remover, clique em “Salvar no GitHub” para valer no site publicado.</p>`, [
-    { label: 'Fechar' },
-    {
-      label: 'Adicionar', cls: 'primary', onClick: async () => {
-        const label = $('#fLabel').value.trim();
-        if (!label) { toast('Coloque o nome de quem vai usar'); return false; }
-        if (!pwValid($('#fPw1').value, $('#fPw2').value)) return false;
-        slots = [...slots, await makeSlot(label, $('#fPw1').value, uid(), 'member')];
-        await commit(`Senha de ${label} adicionada`);
-        toast(`Senha de ${label} adicionada — salve no GitHub`);
-        setTimeout(openPasswords, 0);
-      },
-    },
-  ]);
-  $('#modalBody').querySelectorAll('[data-rm]').forEach((b) => b.addEventListener('click', async () => {
-    const sl = slots.find((x) => x.id === b.dataset.rm);
-    if (!sl || !confirm(`Remover a senha de ${sl.label}?`)) return;
-    slots = slots.filter((x) => x.id !== sl.id);
-    await commit(`Senha de ${sl.label} removida`);
-    toast(`Senha de ${sl.label} removida — salve no GitHub`);
-    openPasswords();
-  }));
-  $('#modalBody').querySelectorAll('[data-rn]').forEach((b) => b.addEventListener('click', async () => {
-    const sl = slots.find((x) => x.id === b.dataset.rn);
-    const name = sl && prompt('Novo nome:', sl.label);
-    if (!name || !name.trim()) return;
-    slots = slots.map((x) => (x.id === sl.id ? { ...x, label: name.trim() } : x));
-    await commit(`Senha de ${sl.label} renomeada para ${name.trim()}`);
-    openPasswords();
-  }));
-  const label = $('#fLabel');
-  if (label) label.focus();
 }
 
 function openChangePw() {
@@ -1128,7 +1336,7 @@ function openChangePw() {
         const a = $('#fPw1').value;
         if (!pwValid(a, $('#fPw2').value)) return false;
         const me = slots.find((x) => x.id === mySlotId);
-        const fresh = await makeSlot(me ? me.label : 'Principal', a, mySlotId, me ? me.role : 'member');
+        const fresh = await makeSlot(me ? me.label : 'Principal', a, mySlotId, me ? me.role : 'moderador');
         slots = slots.map((x) => (x.id === mySlotId ? fresh : x));
         password = a;
         if (lsGet(LS.pw)) lsSet(LS.pw, a);
@@ -1140,6 +1348,7 @@ function openChangePw() {
 }
 
 function exportBackup() {
+  if (!need('export')) return;
   const blob = new Blob([JSON.stringify({ ...state, log: undefined }, null, 2)], { type: 'application/json' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -1163,12 +1372,79 @@ $('#list').addEventListener('click', (e) => {
   if (b.dataset.act === 'edit') openEdit(m);
 });
 
-document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => {
+document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', async () => {
   currentCat = t.dataset.cat;
   lsSet(LS.tab, currentCat);
   dayFilter = null;
   render();
+  enter();
+  if (currentCat === 'history' || currentCat === 'team') await pullLatest();
+  if (currentCat === 'history') loadBackups();
 }));
+$('#histTabs').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-hist]');
+  if (!b) return;
+  histTab = b.dataset.hist;
+  renderHistory();
+  enter();
+});
+$('#histSearch').addEventListener('input', renderHistory);
+$('#histWho').addEventListener('change', renderHistory);
+$('#histList').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (b?.dataset.revert) revertEntry(b.dataset.revert);
+  if (b?.dataset.restore) restoreBackup(b.dataset.restore);
+});
+$('#addPerson').addEventListener('click', openAddPerson);
+$('#teamList').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (b?.dataset.rename) renamePerson(b.dataset.rename);
+  if (b?.dataset.kick) kickPerson(b.dataset.kick);
+});
+$('#teamList').addEventListener('change', (e) => { if (e.target.dataset.role) setRole(e.target.dataset.role, e.target.value); });
+$('#permRoles').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-perm-role]');
+  if (!b) return;
+  permRole = b.dataset.permRole;
+  renderTeam();
+});
+$('#permList').addEventListener('change', (e) => {
+  if (!e.target.dataset.perm || permRole === 'admin') return;
+  permDraft[permRole][e.target.dataset.perm] = e.target.checked;
+  $('#permSave').disabled = !permsChanged();
+});
+$('#permSave').addEventListener('click', savePerms);
+document.addEventListener('pointerdown', (e) => {
+  const b = e.target.closest?.('button, .pchk, .perm');
+  if (b && !b.disabled && !b.closest('dialog')) spark(e.clientX, e.clientY, b.matches('.field, .btn.ok, #mentions, #report'));
+});
+if (matchMedia('(hover: hover)').matches) {
+  document.addEventListener('pointermove', (e) => {
+    const card = e.target.closest?.('.item, .log, .person');
+    if (!card) return;
+    const box = card.getBoundingClientRect();
+    card.style.setProperty('--mx', `${e.clientX - box.left}px`);
+    card.style.setProperty('--my', `${e.clientY - box.top}px`);
+  }, { passive: true });
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { applyScene(); pullLatest(); } });
+setInterval(applyScene, 60000);
+$('#stars').innerHTML = Array.from({ length: 34 }, (_, i) => {
+  const at = (n) => ((i * n + 13) % 97) + 1;
+  return `<i style="left:${at(37)}%;top:${at(61)}%;--s:${1 + (i % 3)}px;animation-delay:-${(i % 9) * 0.7}s;animation-duration:${4 + (i % 5)}s"></i>`;
+}).join('');
+applyScene();
+$('#modalClose').addEventListener('click', closeModal);
+$('#modal').addEventListener('cancel', (e) => { e.preventDefault(); closeModal(); });
+$('#modalBody').addEventListener('input', (e) => { if (e.target.id !== 'fScene') modalDirty = true; });
+$('#modalBody').addEventListener('click', (e) => { if (e.target.closest('[data-drop], [data-add], [data-ago]')) modalDirty = true; });
+let pressedOutside = false;
+const outsideModal = (e) => {
+  const box = $('#modal').getBoundingClientRect();
+  return e.target === $('#modal') && (e.clientX < box.left || e.clientX > box.right || e.clientY < box.top || e.clientY > box.bottom);
+};
+$('#modal').addEventListener('pointerdown', (e) => { pressedOutside = outsideModal(e); });
+$('#modal').addEventListener('click', (e) => { if (pressedOutside && outsideModal(e)) closeModal(); });
 $('#modalForm').addEventListener('submit', (e) => {
   e.preventDefault();
   $('#modalActions .primary')?.click();
@@ -1180,6 +1456,7 @@ $('#chips').addEventListener('click', (e) => {
   filter = b.dataset.filter;
   dayFilter = null;
   render();
+  enter();
 });
 $('#agenda').addEventListener('click', (e) => {
   const b = e.target.closest('[data-day]');
@@ -1187,12 +1464,12 @@ $('#agenda').addEventListener('click', (e) => {
   const day = Number(b.dataset.day);
   dayFilter = dayFilter === day ? null : day;
   render();
+  enter();
 });
 $('#sort').value = lsGet(LS.sort) || 'list';
 $('#sort').addEventListener('change', () => { lsSet(LS.sort, $('#sort').value); render(); });
 $('#mentions').addEventListener('click', copyMentions);
 $('#report').addEventListener('click', copyReport);
-$('#historyBtn').addEventListener('click', () => openHistory());
 $('#platFilter').addEventListener('change', render);
 $('#addBtn').addEventListener('click', () => openEdit(null));
 $('#saveGh').addEventListener('click', () => saveToGitHub());
